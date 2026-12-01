@@ -1,5 +1,6 @@
 package neiaddon;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -49,6 +50,10 @@ final class ListHiding {
     private static final int QUIET_BATCH = 100;
     /** A search no entry matches. */
     private static final String NO_MATCH = "neiaddonmatchesnothing";
+    /** The page of JEI's item list before quietSearch, if it could be read. */
+    private static boolean pageSaved, pageKeepOff;
+    private static Object savedAnchor;
+    private static int savedPage;
 
     private ListHiding() {}
 
@@ -230,7 +235,10 @@ final class ListHiding {
             failed = true;
             NeiAddon.LOGGER.warn("Could not change JEI's item list; hiding items is off for this session", e);
         } finally {
-            if (text != null) setSearch(text);
+            if (text != null) {
+                setSearch(text);
+                restorePage();
+            }
         }
     }
 
@@ -249,6 +257,7 @@ final class ListHiding {
             warnSearch("Could not read JEI's search; big changes to its item list may be slow", e);
             return null;
         }
+        savePage();
         try {
             runtime.getIngredientFilter()
                 .setFilterText(NO_MATCH);
@@ -256,8 +265,122 @@ final class ListHiding {
         } catch (RuntimeException | LinkageError e) {
             warnSearch("Could not set JEI's search; big changes to its item list may be slow", e);
             setSearch(text); // in case JEI took the text before it threw
+            restorePage();
             return null;
         }
+    }
+
+    /** JEI's item list overlay's grid, read by reflection (its field is named "contents" in every version). */
+    private static Object listGrid() throws ReflectiveOperationException {
+        Object overlay = runtime.getIngredientListOverlay();
+        return JeiAreas.field(overlay.getClass(), "contents")
+            .get(overlay);
+    }
+
+    /**
+     * Notes the page JEI's item list shows, before the search changes: the page anchor element on newer JEI, and the
+     * page number. Any failure turns the page keeping off for the session (one warning).
+     */
+    private static void savePage() {
+        clearPage();
+        if (pageKeepOff) return;
+        Object grid;
+        try {
+            grid = listGrid();
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            pageFailed("Could not read JEI's item list", e);
+            return;
+        }
+        try {
+            Method anchor = JeiAreas.method(grid.getClass(), "getPageAnchorElement");
+            if (anchor != null) savedAnchor = anchor.invoke(grid);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            pageFailed("Could not read JEI's item list page anchor", e);
+            return;
+        }
+        try {
+            Object delegate = JeiAreas.invoke(grid, "getPageDelegate");
+            savedPage = (Integer) JeiAreas.invoke(delegate, "getPageNumber");
+            pageSaved = true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            pageFailed("Could not read JEI's item list page number", e);
+        }
+    }
+
+    /**
+     * Puts JEI's item list back on the page {@link #savePage} noted. The saved page number is the target, clamped to
+     * the last page. The anchor element is set first when one was saved; when the list still isn't on the target, it
+     * goes to the first page and steps forward. JEI's own next-page call refreshes the anchor, so the list keeps the
+     * page when it is laid out again.
+     */
+    private static void restorePage() {
+        boolean saved = pageSaved;
+        Object anchor = savedAnchor;
+        int page = savedPage;
+        clearPage();
+        if (!saved || pageKeepOff) return;
+        try {
+            Object grid = listGrid();
+            Object delegate = JeiAreas.invoke(grid, "getPageDelegate");
+            int count = pageCount(delegate);
+            int target = count > 0 ? Math.min(page, count - 1) : page;
+            if (anchor != null) restoreAnchor(grid, anchor);
+            if (currentPage(delegate) == target) return;
+            int cap = count > 0 ? count + 1 : 2000;
+            firstPage(grid, delegate, cap);
+            for (int steps = 0; steps < cap && currentPage(delegate) < target; steps++) {
+                if (!(Boolean) JeiAreas.invoke(delegate, "hasNext")) return;
+                JeiAreas.invoke(delegate, "nextPage");
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            pageFailed("Could not put JEI's item list back on its page", e);
+        }
+    }
+
+    private static int currentPage(Object delegate) throws ReflectiveOperationException {
+        return (Integer) JeiAreas.invoke(delegate, "getPageNumber");
+    }
+
+    /** JEI's page count, or -1 when this JEI doesn't report one. */
+    private static int pageCount(Object delegate) throws ReflectiveOperationException {
+        if (JeiAreas.method(delegate.getClass(), "getPageCount") == null) return -1;
+        return (Integer) JeiAreas.invoke(delegate, "getPageCount");
+    }
+
+    /** Goes to the first page: JEI's own call when it has one, else steps back while there is a previous page. */
+    private static void firstPage(Object grid, Object delegate, int cap) throws ReflectiveOperationException {
+        Method first = JeiAreas.method(grid.getClass(), "updateLayoutToFirstPage");
+        if (first != null) {
+            first.invoke(grid);
+            return;
+        }
+        if (JeiAreas.method(delegate.getClass(), "previousPage") == null
+            || JeiAreas.method(delegate.getClass(), "hasPrevious") == null) return;
+        for (int steps = 0; steps < cap && (Boolean) JeiAreas.invoke(delegate, "hasPrevious"); steps++) {
+            JeiAreas.invoke(delegate, "previousPage");
+        }
+    }
+
+    /** Sets the anchor element and keeps it visible; does nothing when this JEI has no such methods. */
+    private static void restoreAnchor(Object grid, Object anchor) throws ReflectiveOperationException {
+        Method set = JeiAreas.methodTaking(grid.getClass(), "setPageAnchorElement");
+        Method keep = JeiAreas.methodTaking(grid.getClass(), "updateLayoutKeepingPageAnchorVisible");
+        if (set == null || keep == null) return;
+        set.invoke(grid, anchor);
+        keep.invoke(grid, anchor);
+    }
+
+    private static void clearPage() {
+        pageSaved = false;
+        savedAnchor = null;
+        savedPage = 0;
+    }
+
+    /** After any failure, page keeping stays off for the session. */
+    private static void pageFailed(String message, Throwable e) {
+        clearPage();
+        pageKeepOff = true;
+        NeiAddon.LOGGER.warn(message + ". After any failure, page keeping stays off for the session.", e);
     }
 
     /** Puts the player's search back; if JEI refuses it, clears the search so it never stays on {@link #NO_MATCH}. */

@@ -6,16 +6,18 @@ import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * Crafting tools (GregTech's hammers and files, and any other item that wears instead of being used up): one item per
- * stack, damageable, and what is left after a craft is the same item again. For these the chain tooltip shows durability
- * instead of a count, and autocrafting can put several sets around one tool.
+ * Crafting tools (GregTech's hammers and files, and any other item that is returned instead of used up, worn or not):
+ * one item per stack, and what is left after a craft is the same item again. For these the chain tooltip shows
+ * durability instead of a count, and autocrafting can put several sets around one tool.
  */
 public final class Tools {
 
     private Tools() {}
 
     public static boolean isTool(ItemStack stack) {
-        if (stack.isEmpty() || stack.getMaxStackSize() != 1 || !stack.isDamageableItem()) return false;
+        // no damageable test: an Unbreakable GregTech tool is returned from the remainder with no wear, and a stack
+        // of 1 whose remainder is the same item is a tool; buckets and bottles return a different item and stay out
+        if (stack.isEmpty() || stack.getMaxStackSize() != 1) return false;
         ItemStack left = ContainerRules.leftAfterUse(stack);
         return !left.isEmpty() && left.getItem() == stack.getItem();
     }
@@ -32,8 +34,9 @@ public final class Tools {
         return per;
     }
 
-    /** Durability the tool has left. */
+    /** Durability the tool has left; no limit for a tool that takes no damage (an Unbreakable one). */
     static long durabilityLeft(ItemStack tool) {
+        if (!tool.isDamageableItem()) return Long.MAX_VALUE;
         return Math.max(0, tool.getMaxDamage() - tool.getDamageValue());
     }
 
@@ -54,6 +57,21 @@ public final class Tools {
             ItemStack stack = slot.getItem();
             if (!ids.contains(RecipeData.idOf(stack)) || !isTool(stack)) continue;
             long left = durabilityLeft(stack);
+            sum = sum > Long.MAX_VALUE - left ? Long.MAX_VALUE : sum + left;
+        }
+        return sum;
+    }
+
+    /** Crafts the tools of this item id in the open screen's inventory slots can still do (summed over the tools). */
+    static long craftsInInventory(String itemId) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) return 0;
+        long sum = 0;
+        for (Slot slot : mc.player.containerMenu.slots) {
+            if (!slot.hasItem() || CraftSlots.isResult(slot) || !slot.mayPickup(mc.player)) continue;
+            ItemStack stack = slot.getItem();
+            if (!itemId.equals(RecipeData.idOf(stack)) || !isTool(stack)) continue;
+            long left = craftsLeft(stack);
             sum = sum > Long.MAX_VALUE - left ? Long.MAX_VALUE : sum + left;
         }
         return sum;

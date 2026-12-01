@@ -32,6 +32,27 @@ public final class GridMath {
         return sets == Long.MAX_VALUE ? 0 : sets;
     }
 
+    /**
+     * How many of an item the give-back's second pass still moves from the storage to the player; all numbers are of
+     * that one item. Asked-for items: all the storage gained since the start. Items the chain crafted on the way are
+     * never the player's: 0. Otherwise by conservation: the grid is empty when the give-back starts, so what the
+     * player's inventory and the storage lost together was consumed by the craft. The crafting fills its cells from the
+     * player's inventory first and then the storage (Cleanup top-up, CraftServer fill), so the craft used the player's
+     * items first and the rest of the player's start count is what the cleanup sent into the storage. Whatever the
+     * storage gave is not netted off. The player is owed that rest, less what the inventory holds now and what already
+     * went back; never more than the storage holds. Where the split is unsure this errs on the safe side: a player
+     * item may stay in the storage, the storage's own stock never goes to the player.
+     */
+    public static long reclaimAmount(boolean asked, boolean madeOnTheWay, long storageStart, long storageNow,
+            long playerStart, long playerAtGiveBack, long storageAtGiveBack, long movedBack) {
+        if (asked) return Math.max(0, storageNow - storageStart);
+        if (madeOnTheWay) return 0;
+        long consumed = Math.max(0, playerStart + storageStart - playerAtGiveBack - storageAtGiveBack);
+        long remainder = Math.max(0, playerStart - consumed);
+        long owed = remainder - playerAtGiveBack - Math.max(0, movedBack);
+        return Math.max(0, Math.min(owed, storageNow));
+    }
+
     /** A measured drop made exact: 0 when nothing could be measured, never below 0. */
     public static long craftsExact(long measured) {
         return measured == Long.MAX_VALUE ? 0 : Math.max(0, measured);

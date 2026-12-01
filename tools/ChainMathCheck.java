@@ -36,6 +36,11 @@ public class ChainMathCheck {
         return new ChainItem(name, recipe, type, factor, multiplier, Set.of(options), payload);
     }
 
+    /** A recipe result that drops only with a chance below 100%. */
+    static ChainItem chancedItem(String name, String recipe, long factor, long multiplier) {
+        return new ChainItem(name, recipe, Type.RESULT, factor, multiplier, null, recipe + ":" + name + ":chanced", 0, true);
+    }
+
     static List<ChainItem> sample(long railMultiplier) {
         List<ChainItem> g = new ArrayList<>();
         // rail: rail x6 <- iron x6, stick x2, torch x1
@@ -295,6 +300,100 @@ public class ChainMathCheck {
             check(picked, d, "c", "charged", Type.RESULT, 1);
             // C runs once, and the slot is raw certus too: one for C's input, one for X
             expect("picked slot: certus raw (C's input and X's slot)", 2, d.math.getMissedItems().getOrDefault("certus", 0L));
+        }
+
+        // #52: dragging one group into another leaves one group holding the same recipe twice. Before the two
+        // dedupe layers the maths counted that recipe once per copy, so the raw amounts came out squared.
+        {
+            System.out.println("--- duplicated entries: merged groups");
+            List<ChainItem> g = new ArrayList<>();
+            // gear 1 <- plate x4, bookmarked once
+            g.add(item("gear", "gear", Type.RESULT, 1, 1));
+            g.add(item("plate", "gear", Type.INGREDIENT, 4, 1));
+            // plate 1 <- iron_ingot x2, its two rows bookmarked twice by the merge
+            g.add(item("plate", "plate", Type.RESULT, 1, 1));
+            g.add(item("iron_ingot", "plate", Type.INGREDIENT, 2, 1));
+            g.add(item("plate", "plate", Type.RESULT, 1, 1));
+            g.add(item("iron_ingot", "plate", Type.INGREDIENT, 2, 1));
+
+            ChainDetails d = ChainDetails.of(g);
+            if (!d.outputRecipes.equals(Set.of("gear"))) {
+                failures++;
+                System.out.println("FAIL output recipes " + d.outputRecipes);
+            }
+            // one gear wants four plates, so the plate recipe runs four times: eight ingots
+            long ingots = 0;
+            for (ChainItem c : d.math.recipeIngredients) {
+                if (c.item.equals("iron_ingot")) ingots += d.math.requiredAmount.getOrDefault(c, c.amount());
+            }
+            expect("iron ingots summed over the ingredient list", 8, ingots);
+            expect("iron ingots in the group summary", 8, d.math.getMissedItems().getOrDefault("iron_ingot", 0L));
+            // the kept copy of each row carries the calculated amount (check() reads the first copy in the list)
+            check(g, d, "gear", "plate", Type.INGREDIENT, 4);
+            check(g, d, "plate", "plate", Type.RESULT, 4);
+            check(g, d, "plate", "iron_ingot", Type.INGREDIENT, 8);
+            expect("gear still the only output recipe", 1, d.math.outputRecipes.getOrDefault("gear", -1L));
+        }
+
+        // a result that drops only with a chance below 100% is listed, but never counted as made
+        {
+            System.out.println("--- chanced byproduct is not counted");
+            List<ChainItem> g = new ArrayList<>();
+            g.add(item("lead", "R", Type.RESULT, 1, 2));
+            g.add(chancedItem("byp", "R", 1, 2));
+            g.add(item("ore", "R", Type.INGREDIENT, 1, 1));
+            ChainDetails d = ChainDetails.of(g);
+            expect("guaranteed lead still runs the recipe twice", 2, d.math.outputRecipes.getOrDefault("R", -1L));
+            expect("chanced byproduct: ore missing for two runs", 2, d.math.getMissedItems().getOrDefault("ore", 0L));
+            expect("chanced byproduct: not a leftover", 0, d.math.getMissedItems().getOrDefault("byp", 0L));
+            expect("chanced byproduct: lead is the leftover", 2, d.math.getMissedItems().getOrDefault("lead", 0L));
+        }
+
+        {
+            System.out.println("--- chanced-only result: the item stays missing");
+            List<ChainItem> g = new ArrayList<>();
+            g.add(item("tool", "T", Type.RESULT, 1, 3));
+            g.add(item("gem", "T", Type.INGREDIENT, 1, 1));
+            g.add(chancedItem("gem", "G", 1, 1));
+            g.add(item("dust", "G", Type.INGREDIENT, 1, 1));
+            ChainDetails d = ChainDetails.of(g);
+            expect("chanced-only: gem missing for three tools", 3, d.math.getMissedItems().getOrDefault("gem", 0L));
+            expect("chanced-only: the recipe that drops gem is not run", 0, d.math.getMissedItems().getOrDefault("dust", 0L));
+            expect("chanced-only: that recipe is no output recipe", -1, d.math.outputRecipes.getOrDefault("G", -1L));
+        }
+
+        {
+            System.out.println("--- same item guaranteed and chanced in one recipe: only the guaranteed part counts");
+            List<ChainItem> g = new ArrayList<>();
+            g.add(item("plate", "R", Type.RESULT, 1, 2));
+            g.add(chancedItem("plate", "R", 1, 2));
+            g.add(item("iron", "R", Type.INGREDIENT, 1, 1));
+            ChainDetails d = ChainDetails.of(g);
+            expect("guaranteed + chanced: iron for two runs", 2, d.math.getMissedItems().getOrDefault("iron", 0L));
+            expect("guaranteed + chanced: two guaranteed plates are the leftover", 2, d.math.getMissedItems().getOrDefault("plate", 0L));
+        }
+
+        // autocraft and the bookmarks use these on the recipe results: a chanced result is never planned or named
+        {
+            System.out.println("--- planned to make and the lead result skip chanced results");
+            List<ChainItem> g = new ArrayList<>();
+            g.add(chancedItem("byp", "R", 1, 2));
+            g.add(item("lead", "R", Type.RESULT, 1, 2));
+            g.add(chancedItem("gem", "G", 1, 1));
+            java.util.function.Function<String, String> same = s -> s;
+            expect("planned: a chanced byproduct is not planned", 0,
+                ChainMath.makesItem(g, "byp", same) ? 1 : 0);
+            expect("planned: the guaranteed lead is planned", 1,
+                ChainMath.makesItem(g, "lead", same) ? 1 : 0);
+            expect("planned: a recipe with only chanced results plans nothing", 0,
+                ChainMath.makesItem(g, "gem", same) ? 1 : 0);
+            expect("planned: the root is never planned", 0,
+                ChainMath.makesItem(List.of(item("root", ChainMath.ROOT_RECIPE_ID, Type.RESULT, 1, 1)), "root", same) ? 1 : 0);
+            expect("lead: the guaranteed result, not the chanced one", 1,
+                ChainMath.leadResult(g, "R").item.equals("lead") ? 1 : 0);
+            expect("lead: all chanced, so the first of them", 1,
+                ChainMath.leadResult(g, "G").item.equals("gem") ? 1 : 0);
+            expect("lead: no result of the recipe", 1, ChainMath.leadResult(g, "X") == null ? 1 : 0);
         }
 
         if (failures > 0) {

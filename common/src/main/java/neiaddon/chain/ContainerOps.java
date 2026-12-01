@@ -67,4 +67,20 @@ public interface ContainerOps {
     Object remainder(Object stack);
 
     Object copy(Object stack);
+
+    /**
+     * How many crafts one fresh tool does before it wears out (a tool that never wears out: Long.MAX_VALUE). 0 when the
+     * stack is not a tool or the amount is not known.
+     */
+    default long usesPerTool(Object stack) {
+        return 0;
+    }
+
+    /**
+     * Crafts the tools of this item id the player holds can still do (their wear left, summed; Long.MAX_VALUE for a tool
+     * that never wears out). 0 when none are held or the game side does not know.
+     */
+    default long toolCraftsHeld(String itemId) {
+        return 0;
+    }
 }

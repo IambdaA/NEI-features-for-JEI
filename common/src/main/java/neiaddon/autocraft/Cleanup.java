@@ -11,6 +11,7 @@ import neiaddon.NeiAddon;
 import neiaddon.RecipeData;
 import neiaddon.Tools;
 import neiaddon.chain.ChainItem;
+import neiaddon.chain.GridMath;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
@@ -89,6 +90,10 @@ final class Cleanup {
         if (hasStorage) {
             phase = Phase.GIVE_BACK;
             noteMadeOnTheWay();
+            giveBackStorage.clear();
+            giveBackStorage.putAll(counts(true));
+            giveBackPlayer.clear();
+            giveBackPlayer.putAll(counts(false));
             reclaiming = false;
             returnClicks = 0;
             returnCount = -1;
@@ -147,6 +152,9 @@ final class Cleanup {
         reclaiming = false;
         madeOnTheWay.clear();
         drawnFrom.clear();
+        giveBackStorage.clear();
+        giveBackPlayer.clear();
+        reclaimStart.clear();
     }
 
     /** Taken once the screen is the server's (after the first sync), before the first transfer. */
@@ -193,11 +201,9 @@ final class Cleanup {
     static long reclaim(String id) {
         ItemStack carried = menu.getCarried();
         long storageNow = counts(true).getOrDefault(id, 0L) + (!carried.isEmpty() && id.equals(RecipeData.idOf(carried)) ? carried.getCount() : 0);
-        long gained = storageNow - storageStart.getOrDefault(id, 0L);
-        if (gained <= 0) return 0;
-        if (askedFor.contains(id)) return gained;
-        long lost = playerStart.getOrDefault(id, 0L) - counts(false).getOrDefault(id, 0L);
-        return Math.max(0, Math.min(lost, gained));
+        long movedBack = counts(false).getOrDefault(id, 0L) - reclaimStart.getOrDefault(id, 0L);
+        return GridMath.reclaimAmount(askedFor.contains(id), madeOnTheWay.contains(id), storageStart.getOrDefault(id, 0L), storageNow,
+            playerStart.getOrDefault(id, 0L), giveBackPlayer.getOrDefault(id, 0L), giveBackStorage.getOrDefault(id, 0L), movedBack);
     }
 
     /** What the give-back still moves of an item in its current pass. */
@@ -248,7 +254,8 @@ final class Cleanup {
         drawnFrom.clear();
         if (math != null) {
             for (ChainItem item : math.recipeResults) {
-                if (item.recipeId != null && craftedBy.containsKey(item.recipeId) && !askedFor.contains(item.item)) madeOnTheWay.add(item.item);
+                // a chanced result is not counted as made on the way (see ChainMath)
+                if (item.recipeId != null && !item.chanced && craftedBy.containsKey(item.recipeId) && !askedFor.contains(item.item)) madeOnTheWay.add(item.item);
             }
         }
         for (Map.Entry<Slot, ItemStack> e : slotStart.entrySet()) {
@@ -346,6 +353,8 @@ final class Cleanup {
             givenBack.clear();
             returnClicks = 0;
             returnCount = -1;
+            reclaimStart.clear();
+            reclaimStart.putAll(counts(false));
             return;
         }
         afterCleanup();

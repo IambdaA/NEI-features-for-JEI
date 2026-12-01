@@ -104,10 +104,10 @@ final class Visits {
         return ids;
     }
 
-    /** AE2: a fluid ingredient (the chain marks it by its id, see {@link FluidStacks}); the grid never holds one. */
+    /** AE2: a fluid or other JEI ingredient (a chemical; the chain marks it by its id, see {@link FluidStacks}); the grid never holds one. */
     static boolean isFluid(ChainItem ingredient) {
         ItemStack stack = FluidStacks.stackOf(ingredient.item);
-        return FluidStacks.isFluidId(ingredient.item) || FluidStacks.isFluid(stack) || FluidStacks.isMilli(stack);
+        return FluidStacks.isNonItemId(ingredient.item) || FluidStacks.isFluid(stack) || FluidStacks.isMilli(stack);
     }
 
     /** AE2: an ingredient the item check leaves to the transfer: a fluid, or a tool (a worn tool's id is not its option's). */
@@ -187,12 +187,7 @@ final class Visits {
 
     /** Is this item (plain id, worn subtypes stripped) an output of a planned recipe? */
     static boolean plannedToCraft(String itemId) {
-        String plain = plainId(itemId);
-        for (ChainItem result : math.recipeResults) {
-            if (result.recipeId != null && !ChainMath.ROOT_RECIPE_ID.equals(result.recipeId)
-                && plainId(result.item).equals(plain)) return true;
-        }
-        return false;
+        return ChainMath.makesItem(math.recipeResults, plainId(itemId), Visits::plainId);
     }
 
     static void fail(String why) {
@@ -208,8 +203,8 @@ final class Visits {
 
     /**
      * The chain is done as far as it goes: every recipe that got fewer crafts than the chain wanted of it is named in chat
-     * with its count and why it fell short (what the target lacks now, else the reason the run gave up on it, else that it
-     * ran out of ingredients). Recipes the tool line or the give-up line already named are left out; nothing is said when
+     * with its count and why it fell short (the reason the run gave up on it, else what is missing now (AE2: the
+     * inventory, the network or the grid; otherwise what the target lacks), else that it ran out of ingredients). Recipes the tool line or the give-up line already named are left out; nothing is said when
      * every recipe got what it wanted.
      */
     static void reportUnfinished(Minecraft mc) {
@@ -226,12 +221,19 @@ final class Visits {
                 more++;
                 continue;
             }
-            RecipeLookup.Target<?> target = target(recipeId);
-            String missing = ae2 ? ae2Missing(recipeId) : null;
-            if (ae2 && missing == null) missing = ae2MissingTool(recipeId);
-            String why = missing != null ? missing + " is not in the inventory, the network or the grid"
-                : target == null ? "recipe not found" : target.whyNot(menu, mc.player);
-            if (why == null) why = giveUpWhy.getOrDefault(recipeId, "ran out of ingredients");
+            // the reason stored when the run gave up on this visit is the one that starved it; the live checks
+            // (the AE2 inventory, the recipe's whyNot) can differ by now, so they only speak for a recipe with no stored reason
+            String why = giveUpWhy.get(recipeId);
+            if (why == null && ae2) {
+                String missing = ae2Missing(recipeId);
+                if (missing == null) missing = ae2MissingTool(recipeId);
+                if (missing != null) why = missing + " is not in the inventory, the network or the grid";
+            }
+            if (why == null) {
+                RecipeLookup.Target<?> target = target(recipeId);
+                why = target == null ? "recipe not found" : target.whyNot(menu, mc.player);
+            }
+            if (why == null) why = "ran out of ingredients";
             parts.add(recipeName(recipeId) + ": crafted " + crafted + " of " + want + " (" + why + ")");
         }
         String rest = more > 0 ? " | and " + more + " more" : "";
@@ -259,10 +261,8 @@ final class Visits {
     }
 
     static String recipeName(String recipeId) {
-        for (ChainItem item : math.recipeResults) {
-            if (recipeId.equals(item.recipeId)) return FluidStacks.name(FluidStacks.stackOf(item.item))
-                .getString();
-        }
-        return recipeId;
+        ChainItem lead = ChainMath.leadResult(math.recipeResults, recipeId);
+        return lead == null ? recipeId : FluidStacks.name(FluidStacks.stackOf(lead.item))
+            .getString();
     }
 }

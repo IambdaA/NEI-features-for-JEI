@@ -37,9 +37,17 @@ public final class TreeSlot {
         public final long leftAmount;
         /** The item comes back (worn) after a craft, like a tool: its amount is only an estimate. */
         public final boolean isContainerItem;
+        /** The crafts the requested amount stands for (a tool's requested amount is its tool count); the runs come from it. */
+        private final long crafts;
 
         private Output(ChainItem ingrItem, ChainItem prefItem, long ingeritRequestedAmount, long currentRequestedAmount,
             long producedAmount, long containerAmount, boolean isContainerItem) {
+            this(ingrItem, prefItem, ingeritRequestedAmount, currentRequestedAmount, producedAmount, containerAmount,
+                isContainerItem, ingeritRequestedAmount + currentRequestedAmount);
+        }
+
+        private Output(ChainItem ingrItem, ChainItem prefItem, long ingeritRequestedAmount, long currentRequestedAmount,
+            long producedAmount, long containerAmount, boolean isContainerItem, long crafts) {
             this.ingrItem = ingrItem;
             this.prefItem = prefItem;
             this.ingeritRequestedAmount = ingeritRequestedAmount;
@@ -49,11 +57,12 @@ public final class TreeSlot {
             this.producedAmount = producedAmount;
             this.leftAmount = producedAmount + containerAmount;
             this.isContainerItem = isContainerItem;
+            this.crafts = crafts;
         }
 
-        /** Runs of this output's share of the recipe. */
+        /** Runs of this output's share of the recipe (from the crafts, so a tool count does not change them). */
         public long multiplier() {
-            return (prefItem != null ? prefItem : ingrItem).multiplierFromAmount(requestedAmount);
+            return (prefItem != null ? prefItem : ingrItem).multiplierFromAmount(crafts);
         }
 
         /** The item that is drawn: what makes it, else what was asked for. */
@@ -137,6 +146,24 @@ public final class TreeSlot {
                 return;
             }
         }
+    }
+
+    /**
+     * A tool node, after the merges (only {@link TreeMath} calls this): the crafts of each tool output become the tools
+     * they wear out, so crafts merged into one output are divided together.
+     */
+    void toTools(long usesPerTool) {
+        for (int i = 0; i < this.outputs.size(); i++) {
+            final Output output = this.outputs.get(i);
+            if (!output.isContainerItem) continue;
+            // the total is counted from the summed crafts; the current part is counted on its own (it is what a
+            // collapsed root draws), and the inherited part is what is left, so the two still add up to the total
+            final long tools = TreeMath.toolCount(output.requestedAmount, usesPerTool);
+            final long currentTools = TreeMath.toolCount(output.currentRequestedAmount, usesPerTool);
+            this.outputs.set(i, new Output(output.ingrItem, output.prefItem, tools - currentTools, currentTools,
+                output.producedAmount, TreeMath.toolCount(output.containerAmount, usesPerTool), true, output.crafts));
+        }
+        recalculate();
     }
 
     /** The node's own amounts are the sum of its outputs; kept current while TreeMath merges into the node. */

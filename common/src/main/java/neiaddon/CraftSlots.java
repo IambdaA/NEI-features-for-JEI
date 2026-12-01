@@ -26,6 +26,8 @@ import net.minecraft.world.item.crafting.RecipeType;
  */
 public final class CraftSlots {
 
+    /** Sophisticated's crafting upgrade, which owns the grid refill option (see {@link #setRefillsGrid}). */
+    private static final String UPGRADE_CLASS = "net.p3pp3rf1y.sophisticatedcore.upgrades.crafting.CraftingUpgradeContainer";
     private static final Map<Class<?>, Boolean> jeiCrafting = new WeakHashMap<>();
     /** Per class, the public no-argument methods looked up by name (NONE when it has none): looked up once, not every tick. */
     private static final ClassValue<Map<String, Method>> methods = new ClassValue<>() {
@@ -97,6 +99,36 @@ public final class CraftSlots {
     /** Whether the menu's crafting upgrade refills its grid from the storage after each craft (Sophisticated's option). */
     public static boolean refillsGrid(AbstractContainerMenu menu) {
         return Boolean.TRUE.equals(call(craftingPart(menu), "shouldRefillCraftingGrid"));
+    }
+
+    /** The crafting upgrade {@link #refillsGrid} reads (the open one, else the first), for {@link #setRefillsGrid}. */
+    public static Object craftingUpgrade(AbstractContainerMenu menu) {
+        return craftingPart(menu);
+    }
+
+    /** Whether the upgrade reads its grid refill as off. False too when the read fails, so the caller falls back. */
+    public static boolean refillOff(Object upgrade) {
+        return Boolean.FALSE.equals(call(upgrade, "shouldRefillCraftingGrid"));
+    }
+
+    /**
+     * Turns a crafting upgrade's grid refill on or off with Sophisticated's own setter (its checkbox calls the same one,
+     * and the change goes to the server through Sophisticated's packet). False when the class or the setter is not
+     * found or the call fails. The failure is only logged at debug: the caller logs the one warning for it.
+     */
+    public static boolean setRefillsGrid(Object upgrade, boolean on) {
+        if (upgrade == null) return false;
+        try {
+            Class<?> type = Class.forName(UPGRADE_CLASS, false, upgrade.getClass().getClassLoader());
+            if (!type.isInstance(upgrade)) return false;
+            Method setter = type.getMethod("setRefillCraftingGrid", boolean.class);
+            setter.setAccessible(true);
+            setter.invoke(upgrade, on);
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            NeiAddon.LOGGER.debug("Could not turn the crafting upgrade's grid refill {}", on ? "on" : "off", e);
+            return false;
+        }
     }
 
     /** Whether the menu has a crafting upgrade (open or not), so the server path can craft at it (see CraftServer). */
