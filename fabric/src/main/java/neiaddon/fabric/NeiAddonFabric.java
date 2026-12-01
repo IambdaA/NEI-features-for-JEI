@@ -30,10 +30,14 @@ public final class NeiAddonFabric implements ModInitializer {
             .register(Craft.CraftChainRequest.TYPE, Craft.CraftChainRequest.STREAM_CODEC);
         PayloadTypeRegistry.clientboundPlay()
             .register(Craft.CraftChainResult.TYPE, Craft.CraftChainResult.STREAM_CODEC);
+        PayloadTypeRegistry.serverboundPlay()
+            .register(Craft.CraftSpecialRequest.TYPE, Craft.CraftSpecialRequest.STREAM_CODEC);
         ServerPlayNetworking.registerGlobalReceiver(Craft.CraftRequest.TYPE,
             (payload, context) -> CraftServer.handle(context.player(), payload));
         ServerPlayNetworking.registerGlobalReceiver(Craft.CraftChainRequest.TYPE,
             (payload, context) -> CraftServer.handleChain(context.player(), payload));
+        ServerPlayNetworking.registerGlobalReceiver(Craft.CraftSpecialRequest.TYPE,
+            (payload, context) -> CraftServer.handleSpecial(context.player(), payload));
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> dispatcher.register(Share.command()));
     }
 }

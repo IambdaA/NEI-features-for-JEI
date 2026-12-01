@@ -172,6 +172,8 @@ public final class ChainDetails {
     }
 
     private void generateResult(ChainItem item) {
+        // a chanced result gets no node: the recipe tooltip lists it under its own line (see CraftingTreeScreen)
+        if (item.chanced) return;
         calculated.put(item.payload, new Calc(item, outputRecipes.contains(item.recipeId) ? Calculated.RESULT : Calculated.REMAINDER));
     }
 
@@ -244,7 +246,7 @@ public final class ChainDetails {
 
         for (String relRecipeId : recipeRelations) {
             for (ChainItem item : math.recipeResults) {
-                if (item.recipeId.equals(relRecipeId)) {
+                if (item.recipeId.equals(relRecipeId) && !item.chanced) {
                     final long amount = item.amount() - math.requiredAmount.getOrDefault(item, 0L);
 
                     if (item.recipeId.equals(recipeId)) {

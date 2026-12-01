@@ -18,6 +18,7 @@ import neiaddon.Craft.CraftChainRequest;
 import neiaddon.Craft.CraftChainResult;
 import neiaddon.Craft.CraftRequest;
 import neiaddon.Craft.CraftResult;
+import neiaddon.Craft.CraftSpecialRequest;
 import neiaddon.Craft.Reason;
 import neiaddon.platform.Platform;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -71,7 +72,8 @@ import net.minecraft.world.level.Level;
  * <p>
  * The station keeps its result without storing it, and it takes the ingredients in its own {@code quickMoveStack}. So
  * there the station's take does the craft, and the grid is read as a copy for the recipe's check. The station is found
- * by class name (the addon has no compile-time dependency on Tinkers) and only with no side inventory beside it.
+ * by class name (the addon has no compile-time dependency on Tinkers). A side inventory beside it (a chest) is storage,
+ * as Sophisticated's is: the fill takes from it after the player's inventory, and the grid's leftovers go back into it.
  *
  * <p>
  * Sophisticated Storage's crafting upgrade is read by name and reflection too (see {@link #isStorageMenu}). Its grid
@@ -89,7 +91,11 @@ public final class CraftServer {
     private static final String STATION_RESULT =
         "slimeknights.tconstruct.tables.menu.slot.PlayerSensitiveLazyResultSlot";
     private static final String STATION_RESULT_BASE = "slimeknights.tconstruct.tables.menu.slot.LazyResultSlot";
-    /** The station's slots in order: its 3x3 grid (0-8), its result (9), then the player's 36 slots (10-45). */
+    /**
+     * The station's slots in order: its 3x3 grid (0-8), its result (9), then the player's 36 slots and a side
+     * inventory's slots in any order (a chest's slots may come first). The player's slots are told apart by their
+     * container. {@link #STATION_SLOTS} is the station's count with no side inventory, not a maximum.
+     */
     private static final int STATION_SIDE = 3;
     private static final int STATION_RESULT_INDEX = 9;
     private static final int STATION_SLOTS = 46;
@@ -123,12 +129,19 @@ public final class CraftServer {
     private CraftServer() {}
 
     /**
-     * Whether the menu is Tinkers' Crafting Station as the server crafts at it: the station's class name, its 46 slots
-     * (so no side inventory) and a result slot of the station's kind. Read by name only, on both sides.
+     * Whether the menu is Tinkers' Crafting Station as the server crafts at it: the station's class name, its own 46
+     * slots or more (more with a side inventory beside it), a result slot of the station's kind, and a 3x3 grid that is
+     * one container which is not the player's. Read by name only, on both sides.
      */
     public static boolean isStation(AbstractContainerMenu menu) {
-        return menu.getClass().getName().equals(STATION_MENU) && menu.slots.size() == STATION_SLOTS
-            && isStationResult(menu.slots.get(STATION_RESULT_INDEX));
+        if (!menu.getClass().getName().equals(STATION_MENU) || menu.slots.size() < STATION_SLOTS) return false;
+        if (!isStationResult(menu.slots.get(STATION_RESULT_INDEX))) return false;
+        Container grid = menu.slots.get(0).container;
+        if (grid instanceof Inventory) return false;
+        for (int i = 1; i < STATION_SIDE * STATION_SIDE; i++) {
+            if (menu.slots.get(i).container != grid) return false;
+        }
+        return true;
     }
 
     /** Whether the slot is the station's result: a PlayerSensitiveLazyResultSlot, or any subclass of LazyResultSlot. */
@@ -246,6 +259,24 @@ public final class CraftServer {
         send(player, new CraftChainResult(request.requestId(), answers));
     }
 
+    /**
+     * Handles a special recipe's request on the server thread and answers it. The grid gets the items of the request's
+     * cells, and the recipe's own check decides every craft (see {@link Job#run}). A request whose cells do not fit the
+     * limits is answered BAD_RECIPE, and the client goes on by clicks. Never throws.
+     */
+    public static void handleSpecial(ServerPlayer player, CraftSpecialRequest request) {
+        List<Identifier> cells = request.cells();
+        int side = request.side();
+        if (side < 1 || side > Craft.MAX_SIDE || cells.size() != side * side) {
+            send(player, new CraftResult(request.requestId(), 0, Reason.BAD_RECIPE, null));
+            return;
+        }
+        List<ChainAnswer> answers = craftSteps(player, request.containerId(),
+            List.of(new ChainStep(request.recipe(), request.times(), List.of())), side, cells);
+        ChainAnswer answer = answers.get(0);
+        send(player, new CraftResult(request.requestId(), answer.crafted(), answer.reason(), answer.missing()));
+    }
+
     /** Whether a chain is within the limits of {@link Craft}. The decoder drops one over them; this checks again. */
     private static boolean validChain(List<ChainStep> steps) {
         if (steps.isEmpty() || steps.size() > Craft.MAX_STEPS) return false;
@@ -266,6 +297,15 @@ public final class CraftServer {
      * chain stops there.
      */
     private static List<ChainAnswer> craftSteps(ServerPlayer player, int containerId, List<ChainStep> steps) {
+        return craftSteps(player, containerId, steps, 0, null);
+    }
+
+    /**
+     * As above; {@code cells} (with its {@code side}) is the grid a special recipe's step is crafted from, or null for
+     * the recipe's own layout. It applies to the one step of a special request only.
+     */
+    private static List<ChainAnswer> craftSteps(ServerPlayer player, int containerId, List<ChainStep> steps, int side,
+        List<Identifier> cells) {
         MinecraftServer server = player.level().getServer();
         if (server == null) return List.of(new ChainAnswer(0, Reason.ERROR, null));
         if (!allow(player, server)) return List.of(new ChainAnswer(0, Reason.BUSY, null));
@@ -276,7 +316,7 @@ public final class CraftServer {
         for (ChainStep step : steps) {
             // never before the first step, never inside one
             if (limitNanos > 0 && !answers.isEmpty() && System.nanoTime() - start >= limitNanos) break;
-            Job job = new Job(player, containerId, step);
+            Job job = new Job(player, containerId, step, side, cells);
             ChainAnswer answer;
             try {
                 answer = job.run();
@@ -374,7 +414,10 @@ public final class CraftServer {
         private int ae2Dropped;
         /** Whether the open menu is Sophisticated Storage's (see {@link CraftServer#isStorageMenu}), for runStorage. */
         boolean sophisticated;
-        /** Sophisticated: the crafting upgrade's craft matrix (the cells are {@link #grid}) and the storage's slots. */
+        /**
+         * Sophisticated: the crafting upgrade's craft matrix (the cells are {@link #grid}). The storage slots are
+         * Sophisticated's storage, or the station's side inventory (see {@link #readStation}).
+         */
         private Container craftMatrix;
         /** Sophisticated: the cell the fill last wrote quietly this round, or -1. */
         private int lastWritten = -1;
@@ -396,10 +439,16 @@ public final class CraftServer {
         /** The asked-for recipe with its id, for the result container's setRecipeUsed and the lectern's check. */
         private RecipeHolder<?> holder;
 
-        Job(ServerPlayer player, int containerId, ChainStep step) {
+        /** The special request's grid (side x side, row-major item ids, null for an empty cell), or null. */
+        private final int side;
+        private final List<Identifier> cells;
+
+        Job(ServerPlayer player, int containerId, ChainStep step, int side, List<Identifier> cells) {
             this.player = player;
             this.containerId = containerId;
             this.step = step;
+            this.side = side;
+            this.cells = cells;
         }
 
         private ChainAnswer answer(Reason reason, Identifier missing) {
@@ -459,15 +508,23 @@ public final class CraftServer {
                 width = crafting.getWidth();
                 height = crafting.getHeight();
             }
-            if (gridSlots.size() != width * height || !fits(recipe, width, height)) {
-                return answer(Reason.BAD_RECIPE, null);
+            // A special recipe (neither shaped nor shapeless) has no ingredient list to lay out: it is crafted from the
+            // cells the client sent, if it sent any. Every craft still goes through the recipe's own check below.
+            boolean byCells = cells != null && !(recipe instanceof ShapedRecipe)
+                && !(recipe instanceof ShapelessRecipe);
+            if (gridSlots.size() != width * height) return answer(Reason.BAD_RECIPE, null);
+            Ingredient[] target;
+            if (byCells) {
+                target = cellTargets(width, height);
+                if (target == null) return answer(Reason.BAD_RECIPE, null);
+            } else {
+                if (!fits(recipe, width, height)) return answer(Reason.BAD_RECIPE, null);
+                // lay the recipe out once: shaped at the grid's top-left, shapeless in the first slots
+                target = layout(recipe, width, height);
+                if (target == null || countFilled(target) == 0) return answer(Reason.BAD_RECIPE, null);
             }
             grid = gridSlots;
             inventory = inventorySlots;
-
-            // lay the recipe out once: shaped at the grid's top-left, shapeless in the first slots
-            Ingredient[] target = layout(recipe, width, height);
-            if (target == null || countFilled(target) == 0) return answer(Reason.BAD_RECIPE, null);
             ItemStack expected = resultOf(recipe, level);
 
             Set<Item> preferred = new HashSet<>();
@@ -479,6 +536,11 @@ public final class CraftServer {
             // the grid starts empty: what is in it goes back into the inventory
             for (Slot slot : grid) {
                 if (!slot.getItem().isEmpty() && !stash(slot)) return finish(Reason.INVENTORY_FULL, null, container);
+            }
+            // the inventory first, then the side inventory (a station's chest): the fill takes from both
+            List<Slot> sources = new ArrayList<>(inventory);
+            for (Slot slot : storageSlots) {
+                if (slot.mayPickup(player)) sources.add(slot);
             }
             Item[] previous = new Item[grid.size()];
             while (crafted < times) {
@@ -498,7 +560,7 @@ public final class CraftServer {
                         }
                         if (!stash(slot)) return finish(Reason.INVENTORY_FULL, null, container);
                     }
-                    Slot from = pick(inventory, ingredient, preferred, previous[i]);
+                    Slot from = pick(sources, ingredient, preferred, previous[i]);
                     if (from == null) return finish(Reason.MISSING_INGREDIENT, missingId(ingredient), container);
                     ItemStack one = from.remove(1);
                     previous[i] = one.getItem();
@@ -513,12 +575,16 @@ public final class CraftServer {
                 // own grid or result logic), so the client clicks instead of giving up the visit as a changed result.
                 // Later crafts of the request keep RESULT_CHANGED: the grid has changed under the same recipe.
                 Reason disagree = station && crafted == 0 ? Reason.UNSUPPORTED_MENU : Reason.RESULT_CHANGED;
+                // a special recipe's first craft that its own check refuses: the grid the client sent does not make it
+                // (BAD_RECIPE, the client clicks); later crafts keep RESULT_CHANGED
+                Reason refused = byCells && crafted == 0 ? Reason.BAD_RECIPE : Reason.RESULT_CHANGED;
+                if (byCells) disagree = refused;
                 CraftingInput input = view.asCraftInput();
                 if (!recipe.matches(input, level)) return finish(disagree, null, container);
                 ItemStack shown = recipe.assemble(input);
                 if (shown.isEmpty() || !expected.isEmpty()
                     && (!ItemStack.isSameItem(shown, expected) || shown.getCount() != expected.getCount())) {
-                    return finish(Reason.RESULT_CHANGED, null, container);
+                    return finish(refused, null, container);
                 }
                 ItemStack offered = ItemStack.EMPTY;
                 if (station) {
@@ -1217,6 +1283,26 @@ public final class CraftServer {
         }
 
         /**
+         * The target of a special request: each sent cell asks for exactly its item ({@code Ingredient.of(item)}), in
+         * the grid's own cell order. Null when the grid is not the request's size, when an id is not an item here, or
+         * when no cell is filled.
+         */
+        private Ingredient[] cellTargets(int width, int height) {
+            if (side != width || side != height || cells.size() != width * height) return null;
+            Ingredient[] target = new Ingredient[width * height];
+            int filled = 0;
+            for (int i = 0; i < cells.size(); i++) {
+                Identifier id = cells.get(i);
+                if (id == null) continue;
+                Item item = BuiltInRegistries.ITEM.getOptional(id).orElse(null);
+                if (item == null) return null;
+                target[i] = Ingredient.of(item);
+                filled++;
+            }
+            return filled == 0 ? null : target;
+        }
+
+        /**
          * Whether the server path crafts this recipe in a width x height grid (26.x has no canCraftInDimensions). Only
          * shaped and shapeless recipes (and mods' subclasses of them): a shaped one by its size, a shapeless one by its
          * count of ingredients. Every other kind (transmute recipes such as map cloning, whose ingredient count is a
@@ -1441,10 +1527,11 @@ public final class CraftServer {
 
         /**
          * Reads the station's slots: 0-8 the 3x3 grid (one container that is not the player's, row-major), 9 the
-         * result, 10-45 the player's 36 slots. Anything else, such as a side inventory, makes the station unsupported.
+         * result. From 10 on, the player's slots are the ones in the player's inventory (exactly 36, each once), and
+         * every other slot is the side inventory (storage, see {@link #storageSlots}), wherever it sits in the menu.
          */
         private boolean readStation(List<Slot> gridSlots, List<Slot> inventorySlots) {
-            if (menu.slots.size() != STATION_SLOTS) return false;
+            if (menu.slots.size() < STATION_SLOTS) return false;
             Container shared = menu.slots.get(0).container;
             if (shared instanceof Inventory) return false;
             for (int i = 0; i < STATION_SIDE * STATION_SIDE; i++) {
@@ -1454,24 +1541,32 @@ public final class CraftServer {
             }
             resultSlot = menu.slots.get(STATION_RESULT_INDEX);
             boolean[] seen = new boolean[MAIN_SLOTS];
-            for (int i = STATION_RESULT_INDEX + 1; i < STATION_SLOTS; i++) {
+            List<Slot> side = new ArrayList<>();
+            for (int i = STATION_RESULT_INDEX + 1; i < menu.slots.size(); i++) {
                 Slot slot = menu.slots.get(i);
+                if (slot.container != player.getInventory()) {
+                    side.add(slot);
+                    continue;
+                }
                 int at = slot.getContainerSlot();
-                if (slot.container != player.getInventory() || at < 0 || at >= MAIN_SLOTS || seen[at]) return false;
+                if (at < 0 || at >= MAIN_SLOTS || seen[at]) return false;
                 seen[at] = true;
                 inventorySlots.add(slot);
             }
+            if (inventorySlots.size() != MAIN_SLOTS) return false;
+            storageSlots = side;
             return true;
         }
 
         /**
          * The station's own take: its quickMoveStack crafts one batch (awards the recipe, uses the ingredients, puts
          * the remainders back into the grid) and moves the result into the player's inventory. The result slot is not
-         * set or cleared here. The inventory must gain the result's count for each craft, else one warning and false.
+         * set or cleared here. The inventory and the side inventory must gain the result's count for each craft, else
+         * one warning and false.
          */
         private boolean takeAtStation(ItemStack made) {
             stationMade = made;
-            stationBefore = countInInventory(made);
+            stationBefore = countHeld(made);
             // tookResult is cleared only after the call returns. If the call throws, handle() still sees the flag and
             // keeps the grid as it is, since the ingredients may already be used up.
             tookResult = true;
@@ -1488,9 +1583,9 @@ public final class CraftServer {
             return false;
         }
 
-        /** How many of the station's result the player's 36 slots gained since the take started. */
+        /** How many of the station's result the inventory and the side inventory gained since the take began. */
         int stationGained() {
-            return countInInventory(stationMade) - stationBefore;
+            return countHeld(stationMade) - stationBefore;
         }
 
         /** How many of the item (with its tags) the player's 36 slots hold. */
@@ -1548,6 +1643,8 @@ public final class CraftServer {
         private boolean stash(Slot slot) {
             ItemStack stack = slot.getItem();
             insert(stack, false);
+            // what the inventory did not take goes into the side inventory (empty for the other menus)
+            insert(storageSlots, stack, false);
             slot.set(stack.isEmpty() ? ItemStack.EMPTY : stack);
             return stack.isEmpty();
         }
@@ -1609,10 +1706,15 @@ public final class CraftServer {
          * shrinks by what was moved.
          */
         private void insert(ItemStack stack, boolean reverse) {
-            int count = inventory.size();
+            insert(inventory, stack, reverse);
+        }
+
+        /** {@link #insert(ItemStack, boolean)} into the given slots instead of the player's inventory. */
+        private void insert(List<Slot> places, ItemStack stack, boolean reverse) {
+            int count = places.size();
             if (stack.isStackable()) {
                 for (int n = 0; n < count && !stack.isEmpty(); n++) {
-                    Slot slot = inventory.get(reverse ? count - 1 - n : n);
+                    Slot slot = places.get(reverse ? count - 1 - n : n);
                     ItemStack held = slot.getItem();
                     if (held.isEmpty() || !ItemStack.isSameItemSameComponents(stack, held)) continue;
                     int room = slot.getMaxStackSize(held) - held.getCount();
@@ -1624,7 +1726,7 @@ public final class CraftServer {
                 }
             }
             for (int n = 0; n < count && !stack.isEmpty(); n++) {
-                Slot slot = inventory.get(reverse ? count - 1 - n : n);
+                Slot slot = places.get(reverse ? count - 1 - n : n);
                 if (!slot.getItem().isEmpty() || !slot.mayPlace(stack)) continue;
                 int moved = Math.min(stack.getCount(), slot.getMaxStackSize(stack));
                 // the slot is written before the stack shrinks; if the write throws, the slot is read back and the

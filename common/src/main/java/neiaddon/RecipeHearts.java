@@ -152,9 +152,17 @@ public final class RecipeHearts {
             this.view = view;
             this.shape = view.shape();
             RecipeLookup.register(shape);
-            for (RecipeData.Part part : shape.toData(null).results) resultIds.add(part.itemId());
-            // the result this recipe is the favorite of, else the first
+            RecipeData data = shape.toData(null);
+            for (RecipeData.Part part : data.results) resultIds.add(part.itemId());
+            // the default: the first result that is not chanced (a chanced one may not drop), else the first; the result
+            // this recipe is the favorite of wins over it
             selected = 0;
+            for (int i = 0; i < data.results.size(); i++) {
+                if (!data.results.get(i).chanced) {
+                    selected = i;
+                    break;
+                }
+            }
             for (int i = 0; i < resultIds.size(); i++) {
                 if (Favorites.sameRecipe(shape.id, Favorites.recipeFor(resultIds.get(i)))) {
                     selected = i;
@@ -178,7 +186,7 @@ public final class RecipeHearts {
                 String result = alts.get(0)
                     .id();
                 // items get theirs from the item tooltip event
-                if (!FluidStacks.isFluidId(result) || !resultIds.contains(result)) return;
+                if (!FluidStacks.isNonItemId(result) || !resultIds.contains(result)) return;
                 for (String line : resultHint(this, result)) tooltip.add(Component.literal(line));
             };
             boolean any = false;
@@ -673,7 +681,7 @@ public final class RecipeHearts {
         if (recipe == null || !recipe.usable() || recipe.hintsInjected) return;
         if (Math.abs(event.getMouseX() - hoverX) > 1 || Math.abs(event.getMouseY() - hoverY) > 1) return;
         String result = recipe.hoveredResultId();
-        if (result == null || !FluidStacks.isFluidId(result) || !recipe.resultIds.contains(result)) return;
+        if (result == null || !FluidStacks.isNonItemId(result) || !recipe.resultIds.contains(result)) return;
         List<net.minecraft.util.FormattedCharSequence> lines = new ArrayList<>();
         for (String line : resultHint(recipe, result)) {
             lines.add(Component.literal(line)

@@ -1,10 +1,14 @@
 package neiaddon;
 
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -17,7 +21,13 @@ import java.util.Set;
 import neiaddon.chain.ChainDetails;
 import neiaddon.chain.ChainItem;
 import neiaddon.chain.ChainMath;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
+import net.minecraft.nbt.TagParser;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -42,6 +52,13 @@ import neiaddon.platform.Platform;
 public final class Bookmarks {
 
     public static final int NO_GROUP = 0;
+
+    /**
+     * #39: the items the picks of each crafting-chain group replaced, per page, for this game session only (never
+     * saved). Forgotten when the group's rows are rebuilt ({@link #replaceGroup}), when the group is gone
+     * ({@link Page#normalize}), and when another world's list is loaded ({@link #ensureLoaded}).
+     */
+    private static final Map<Page, Map<Integer, Set<String>>> REPLACED = new IdentityHashMap<>();
 
     public static final class Entry {
 
@@ -72,6 +89,13 @@ public final class Bookmarks {
          * #39.
          */
         public boolean picked;
+        /**
+         * A result that drops only with a chance below 100%: listed with its recipe, never counted as made. Saved
+         * as the "c" column; a line without it, as older versions write, is not chanced.
+         */
+        public boolean chanced;
+        /** The "c=" column text of a line that could not be decoded at load time; written back unchanged on save. */
+        public String rawComponents;
 
         public Entry(Calculator.StackKey key, long amount, int groupId) {
             this(key, null, amount, groupId);
@@ -124,7 +148,7 @@ public final class Bookmarks {
                 // #39: a picked tag slot takes only the item the player picked, so a recipe that makes
                 // another accepted item does not link to this slot
                 Set<String> accepted = picked && options.contains(itemId()) ? Set.of(itemId()) : new LinkedHashSet<>(options);
-                return new ChainItem(itemId(), recipeId, type, factor, multiplier(), accepted, this);
+                return new ChainItem(itemId(), recipeId, type, factor, multiplier(), accepted, this, 0, chanced);
             }
             return new ChainItem(itemId(), null, ChainItem.Type.ITEM, 1, amount, null, this);
         }
@@ -192,9 +216,9 @@ public final class Bookmarks {
         }
 
         /**
-         * Keeps items of one group together and the items of one recipe together (results before ingredients), drops
-         * the metadata of groups that no longer exist and turns half recipes (no results or no ingredients left) into
-         * plain items.
+         * Keeps items of one group together and the items of one recipe together (results before ingredients), merges
+         * the rows a merged group holds twice (#52), drops the metadata of groups that no longer exist and turns half
+         * recipes (no results or no ingredients left) into plain items.
          */
         public void normalize() {
             List<Entry> out = new ArrayList<>();
@@ -211,7 +235,7 @@ public final class Bookmarks {
                 } else {
                     while (!rest.isEmpty() && rest.get(0).groupId == NO_GROUP) run.add(rest.remove(0));
                 }
-                out.addAll(groupRecipes(run));
+                out.addAll(groupRecipes(mergeDuplicates(run)));
             }
             entries.clear();
             entries.addAll(out);
@@ -222,8 +246,82 @@ public final class Bookmarks {
                         .noneMatch(e -> e.groupId == id)
                         && ghosts.stream()
                             .noneMatch(e -> e.groupId == id));
+            Map<Integer, Set<String>> replacedByGroup = REPLACED.get(this);
+            if (replacedByGroup != null) {
+                replacedByGroup.keySet()
+                    .removeIf(id -> entries.stream()
+                        .noneMatch(e -> e.groupId == id));
+            }
             // NEI: group.collapsedRecipes.removeIf(recipeId -> !recipeState.containsKey(recipeId))
             metas.forEach((id, m) -> m.collapsedRecipes.removeIf(r -> entries.stream().noneMatch(e -> e.sameRecipe(r, id))));
+        }
+
+        /**
+         * #52: dragging one bookmark group into another, or dropping a recipe of another group into it, can leave the
+         * same recipe in one group twice. Nothing else notices, and the chain maths then counts that recipe once per
+         * copy, so two copies square the raw amounts and the group summary. A copy has one row per result item, so a
+         * result that shows up twice means the recipe is there twice. A copy's rows are its results, then its
+         * ingredients, so a new copy starts at a result that follows an ingredient or repeats one of the copy's
+         * results. The first copy stays whole, picks included (two trees can choose different hammers for "any
+         * hammer"). Every copy of one recipe needs the same ingredients, so the other copies' ingredients go; their
+         * results stay only when the first copy lacks that result (a tree that wanted the recipe's other output). When
+         * the rows don't split into such copies (a bookmarks.txt saved with both copies interleaved), only rows that
+         * repeat the kind and item of an earlier row go. The rows left run as often as the largest of the copies. Plain
+         * items are left alone, two bookmarks of one item stay two rows.
+         */
+        private static List<Entry> mergeDuplicates(List<Entry> run) {
+            Map<String, List<Entry>> byRecipe = new LinkedHashMap<>();
+            for (Entry e : run) {
+                if (e.isRecipe()) byRecipe.computeIfAbsent(e.recipeId, k -> new ArrayList<>()).add(e);
+            }
+
+            Set<Entry> dropped = Collections.newSetFromMap(new IdentityHashMap<>());
+            for (List<Entry> rows : byRecipe.values()) {
+                Map<String, Integer> results = new HashMap<>();
+                int most = 0;
+                long runs = 0;
+                for (Entry e : rows) {
+                    if (e.type == ChainItem.Type.RESULT) most = Math.max(most, results.merge(e.itemId(), 1, Integer::sum));
+                    runs = Math.max(runs, e.multiplier());
+                }
+                if (most < 2) continue;
+
+                List<List<Entry>> copies = new ArrayList<>();
+                List<Entry> copy = null;
+                for (Entry e : rows) {
+                    boolean starts = copy == null || e.type == ChainItem.Type.RESULT
+                        && copy.stream().anyMatch(k -> k.type == ChainItem.Type.INGREDIENT || k.itemId().equals(e.itemId()));
+                    if (starts) copies.add(copy = new ArrayList<>());
+                    copy.add(e);
+                }
+                boolean split = copies.stream().allMatch(c -> c.stream().anyMatch(k -> k.type == ChainItem.Type.RESULT)
+                    && c.stream().anyMatch(k -> k.type == ChainItem.Type.INGREDIENT));
+
+                Set<String> seen = new HashSet<>();
+                if (split) {
+                    for (Entry k : copies.get(0)) seen.add(k.type.toInt() + "|" + k.itemId());
+                    for (List<Entry> later : copies.subList(1, copies.size())) {
+                        for (Entry e : later) {
+                            if (e.type == ChainItem.Type.RESULT && seen.add(e.type.toInt() + "|" + e.itemId())) continue;
+                            dropped.add(e);
+                        }
+                    }
+                } else {
+                    for (Entry e : rows) {
+                        if (!seen.add(e.type.toInt() + "|" + e.itemId())) dropped.add(e);
+                    }
+                }
+                // the same merge the maths make of the multiplier a recipe is set to
+                for (Entry e : rows) {
+                    if (!dropped.contains(e) && e.multiplier() < runs) e.amount = plannedAmount(e.chanced, e.factor, runs);
+                }
+            }
+
+            List<Entry> out = new ArrayList<>();
+            for (Entry e : run) {
+                if (!dropped.contains(e)) out.add(e);
+            }
+            return out;
         }
 
         private static List<Entry> groupRecipes(List<Entry> run) {
@@ -267,6 +365,7 @@ public final class Bookmarks {
                         e.factor = 1;
                         e.options = List.of();
                         e.picked = false;
+                        e.chanced = false;
                     }
                 }
             }
@@ -276,6 +375,10 @@ public final class Bookmarks {
     public static final List<Page> pages = new ArrayList<>();
     public static int activePage;
     private static boolean loaded;
+    /** Set once a load has logged a bookmark components column that does not read (one warning per load). */
+    private static boolean badTagWarned;
+    /** Set once a save has logged a components column it could not write (one warning per save). */
+    private static boolean badWriteWarned;
     private static final Map<Page, Map<Integer, ChainDetails>> chainCache = new IdentityHashMap<>();
 
     private Bookmarks() {}
@@ -302,11 +405,13 @@ public final class Bookmarks {
         if (loaded) {
             // another world (or the setting changed): start from that list
             pages.clear();
+            REPLACED.clear();
             activePage = 0;
             chainCache.clear();
         }
         loaded = true;
         loadedFile = file;
+        badTagWarned = false;
         try {
             if (Files.exists(file)) {
                 Page current = null;
@@ -349,9 +454,10 @@ public final class Bookmarks {
     }
 
     /**
-     * {@code item id amount group [type recipeId factor options [j] [p]]}; unknown items become ghosts. Column 8 is "j" for
-     * an item from JEI's button (empty when there is none), column 9 is "p" for a picked tag slot (#39);
-     * versions that do not know a column ignore it.
+     * {@code item id amount group [type recipeId factor options [j] [p] [c=components] [c]]}; unknown items become
+     * ghosts. Columns 8 and 9 are "j" for an item from JEI's button and "p" for a picked tag slot (#39); "c=" is the
+     * item's data components; a bare "c" marks a result that drops only with a chance below 100%. The columns after the
+     * options are found by their text, so their order does not matter; versions that do not know a column ignore it.
      */
     private static void readItem(Page page, String[] p, int gid) {
         long amount = parseAmount(p[2]);
@@ -365,9 +471,18 @@ public final class Bookmarks {
             factor = Math.max(1, parseLong(p[6], 1));
             if (p.length >= 8 && !p[7].isEmpty()) options = Arrays.asList(p[7].split(","));
         }
-        // a column after the options (versions before 1.3.0 write none, and ignore it): "j" for an item from JEI's button
-        boolean jeiRecipe = p.length >= 9 && p[8].equals("j");
-        boolean picked = p.length >= 10 && p[9].equals("p");
+        // columns after the options (versions before 1.3.0 write none, and ignore them): "j" for an item from JEI's button,
+        // "p" for a picked tag slot, "c=" for the components of an item
+        boolean jeiRecipe = false;
+        boolean picked = false;
+        boolean chanced = false;
+        String tagText = null;
+        for (int i = 8; i < p.length; i++) {
+            if (p[i].equals("j")) jeiRecipe = true;
+            else if (p[i].equals("p")) picked = true;
+            else if (p[i].equals("c")) chanced = true;
+            else if (p[i].startsWith("c=")) tagText = p[i].substring(2);
+        }
         if (recipeId == null) {
             type = ChainItem.Type.ITEM;
             factor = 1;
@@ -375,6 +490,16 @@ public final class Bookmarks {
         }
         Entry entry;
         ItemStack parsed = FluidStacks.stackOf(p[1]);
+        String rawText = null;
+        if (tagText != null && type == ChainItem.Type.ITEM && !parsed.isEmpty() && !FluidStacks.isNonItemId(p[1])) {
+            // applied after the id is resolved; a file without the column keeps the stack the id gave
+            DataComponentPatch patch = readComponents(tagText);
+            if (patch != null) parsed.applyComponents(patch);
+            else rawText = tagText;
+        } else if (tagText != null && type == ChainItem.Type.ITEM && !FluidStacks.isNonItemId(p[1])) {
+            // an uninstalled item (a ghost): its column stays as it is and is written back on save
+            rawText = tagText;
+        }
         if (Bees.isBeeId(p[1])) {
             // a bee of Productive Bees (see Bees): an entry of its own, not a ghost, whatever the file says
             // its amount, type or options are; only a remembered recipe applies
@@ -394,6 +519,8 @@ public final class Bookmarks {
             entry.options = options;
             entry.jeiRecipe = jeiRecipe && recipeId != null && type == ChainItem.Type.ITEM;
             entry.picked = picked && recipeId != null && type == ChainItem.Type.INGREDIENT;
+            entry.chanced = chanced && recipeId != null && type == ChainItem.Type.RESULT;
+            entry.rawComponents = rawText;
         }
     }
 
@@ -409,8 +536,63 @@ public final class Bookmarks {
         }
     }
 
+    /** The registry access of the client's level or connection; null before a world is joined. */
+    private static RegistryAccess registries() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level != null) return mc.level.registryAccess();
+        return mc.getConnection() != null ? mc.getConnection().registryAccess() : null;
+    }
+
+    /**
+     * The component patch of a "c=" column (URL-safe Base64 of the SNBT of a {@code DataComponentPatch}); null when no
+     * registry access is there yet or the text does not read. Logged once per load; the caller keeps the raw text.
+     */
+    private static DataComponentPatch readComponents(String text) {
+        try {
+            RegistryAccess access = registries();
+            if (access == null) throw new IllegalStateException("no registry access yet");
+            String snbt = new String(Base64.getUrlDecoder().decode(text), StandardCharsets.UTF_8);
+            Tag tag = TagParser.create(NbtOps.INSTANCE).parseFully(snbt);
+            return DataComponentPatch.CODEC.parse(access.createSerializationContext(NbtOps.INSTANCE), tag).getOrThrow();
+        } catch (CommandSyntaxException | RuntimeException e) {
+            if (!badTagWarned) {
+                badTagWarned = true;
+                NeiAddon.LOGGER.warn("Could not read the components of a bookmark; it is shown as the plain item and kept in the file", e);
+            }
+            return null;
+        }
+    }
+
+    /** The "c=" column of an item's components (URL-safe Base64 of their SNBT, no padding); null for a stack without any. */
+    private static String componentColumn(Entry e) {
+        if (e.type != ChainItem.Type.ITEM || FluidStacks.isNonItemId(e.itemId())) return null;
+        // ghosts and components that did not decode write their text back as it was read
+        if (e.rawComponents != null) return "c=" + e.rawComponents;
+        if (e.key == null || e.key.patch == null || e.key.patch.isEmpty()) return null;
+        try {
+            RegistryAccess access = registries();
+            if (access == null) {
+                if (e.rawComponents == null) warnWrite("no registry access (no world joined)", null);
+                return e.rawComponents == null ? null : "c=" + e.rawComponents;
+            }
+            Tag tag = DataComponentPatch.CODEC.encodeStart(access.createSerializationContext(NbtOps.INSTANCE), e.key.patch).getOrThrow();
+            return "c=" + Base64.getUrlEncoder().withoutPadding().encodeToString(tag.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (RuntimeException ex) {
+            warnWrite("the codec failed", ex);
+            return e.rawComponents == null ? null : "c=" + e.rawComponents;
+        }
+    }
+
+    /** One warning per save for a "c=" column that cannot be written; that item is saved without it. */
+    private static void warnWrite(String why, RuntimeException ex) {
+        if (badWriteWarned) return;
+        badWriteWarned = true;
+        NeiAddon.LOGGER.warn("Could not write the components of a bookmark ({}); it is saved as the plain item", why, ex);
+    }
+
     public static void save() {
         chainCache.clear();
+        badWriteWarned = false;
         Path file = loadedFile != null ? loadedFile : file();
         List<String> lines = new ArrayList<>();
         for (Page page : pages) {
@@ -433,15 +615,22 @@ public final class Bookmarks {
     }
 
     private static String line(Entry e, int groupId) {
-        // "j" (column 8) and "p" (column 9) are written only when set, so a line without them is the same as before
+        // "j" (column 8) and "p" (column 9) are written only when set, so a line without them is the same as before;
+        // a line with the "c=" column writes both (empty when unset) so the column stays in place
+        // "c" (a chanced result) is written last and only when set, so an older version reads the line as before
+        String tag = componentColumn(e);
         return "item\t" + clean(e.itemId()) + "\t" + e.amount + "\t" + groupId + "\t" + e.type.toInt() + "\t"
             + (e.recipeId == null ? "-" : clean(e.recipeId)) + "\t" + e.factor + "\t" + String.join(",", e.options)
-            + (e.jeiRecipe || e.picked ? "\t" + (e.jeiRecipe ? "j" : "") : "")
-            + (e.picked ? "\tp" : "");
+            + (e.jeiRecipe || e.picked || tag != null ? "\t" + (e.jeiRecipe ? "j" : "") : "")
+            + (e.picked || tag != null ? "\t" + (e.picked ? "p" : "") : "")
+            + (tag != null ? "\t" + tag : "")
+            + (e.chanced && e.type == ChainItem.Type.RESULT ? "\tc" : "");
     }
 
     public static Page page() {
         ensureLoaded();
+        // the list can end up empty (cleared from outside); keep one page so the panel always has one to draw
+        if (pages.isEmpty()) pages.add(new Page());
         activePage = Math.max(0, Math.min(activePage, pages.size() - 1));
         return pages.get(activePage);
     }
@@ -533,6 +722,7 @@ public final class Bookmarks {
      */
     public static int pageCount() {
         ensureLoaded();
+        if (pages.isEmpty()) pages.add(new Page());
         Page last = pages.get(pages.size() - 1);
         if (!last.isEmpty()) {
             pages.add(new Page());
@@ -543,6 +733,8 @@ public final class Bookmarks {
     }
 
     private static boolean removeEmptyPages() {
+        // never remove the last page left
+        if (pages.size() <= 1) return false;
         if (activePage != pages.size() - 1 && page().isEmpty()) {
             pages.remove(activePage);
             activePage = Math.min(activePage, pages.size() - 1);
@@ -647,13 +839,15 @@ public final class Bookmarks {
 
     private static Entry recipeEntry(RecipeData.Part part, String recipeId, ChainItem.Type type, long multiplier,
         int groupId) {
-        Entry e = new Entry(new Calculator.StackKey(part.stack), part.factor * multiplier, groupId);
+        boolean chanced = type == ChainItem.Type.RESULT && part.chanced;
+        Entry e = new Entry(new Calculator.StackKey(part.stack), plannedAmount(chanced, part.factor, multiplier), groupId);
         e.type = type;
         e.recipeId = recipeId;
         e.factor = part.factor;
         e.options = type == ChainItem.Type.INGREDIENT ? List.copyOf(part.options) : List.of();
         // a tag slot whose item the tree took as the player's pick (#39), not from a favorite
         e.picked = type == ChainItem.Type.INGREDIENT && part.picked;
+        e.chanced = type == ChainItem.Type.RESULT && part.chanced;
         return e;
     }
 
@@ -722,6 +916,7 @@ public final class Bookmarks {
             }
         }
         if (fresh.isEmpty()) return NO_GROUP;
+        forgetReplaced(page, groupId);
         // the rows are rebuilt, so a picked tag slot keeps its pick over the rebuild (#39)
         Set<String> picks = new HashSet<>();
         for (Entry e : page.entries) {
@@ -816,7 +1011,7 @@ public final class Bookmarks {
             for (Entry e : page.entries) {
                 if (e.sameRecipe(target, groupId)) {
                     if (nowCollapsed && e.multiplier() == 1) e.amount = 0;
-                    else if (!nowCollapsed && e.multiplier() == 0) e.amount = e.factor;
+                    else if (!nowCollapsed && e.multiplier() == 0 && !e.chanced) e.amount = e.factor;
                 }
             }
         }
@@ -856,7 +1051,7 @@ public final class Bookmarks {
 
     public static void setRecipeMultiplier(Page page, String recipeId, int groupId, long multiplier) {
         for (Entry e : page.entries) {
-            if (e.sameRecipe(recipeId, groupId)) e.amount = e.factor * multiplier;
+            if (e.sameRecipe(recipeId, groupId)) e.amount = plannedAmount(e.chanced, e.factor, multiplier);
         }
     }
 
@@ -988,17 +1183,24 @@ public final class Bookmarks {
      * and so the chain maths change.
      */
     public static boolean cycleOption(Entry entry, int wheel) {
-        if (!hasOptions(entry)) return false;
-        int size = entry.options.size();
-        int at = Math.max(0, entry.options.indexOf(entry.itemId()));
-        String id = entry.options.get((((at - wheel) % size) + size) % size);
+        String id = nextOption(entry, wheel);
+        if (id == null) return false;
         ItemStack chosen = FluidStacks.stackOf(id);
         if (chosen.isEmpty()) return false;
         entry.key = new Calculator.StackKey(chosen);
+        entry.rawComponents = null;
         // a wheel step is a pick too, as the chooser's click is (#39)
         entry.picked = true;
         save();
         return true;
+    }
+
+    /** The accepted item one wheel step away from the entry's item, or null when the entry has no options. */
+    private static String nextOption(Entry entry, int wheel) {
+        if (!hasOptions(entry)) return null;
+        int size = entry.options.size();
+        int at = Math.max(0, entry.options.indexOf(entry.itemId()));
+        return entry.options.get((((at - wheel) % size) + size) % size);
     }
 
     /**
@@ -1007,11 +1209,159 @@ public final class Bookmarks {
      */
     public static boolean setOption(Entry entry, String itemId) {
         if (!hasOptions(entry) || !entry.options.contains(itemId)) return false;
+        boolean changed = applyOption(entry, itemId);
+        if (changed) save();
+        return changed;
+    }
+
+    /**
+     * A wheel step on a tree node (Shift + wheel): {@link #cycleOption}'s next item, for that node only, as
+     * {@link #setOptionForNode} does. A false return means nothing changed.
+     */
+    public static boolean cycleOptionForNode(Page page, int groupId, Entry source, int wheel) {
+        String id = nextOption(source, wheel);
+        return id != null && setOptionForNode(page, groupId, source, id);
+    }
+
+    /**
+     * A pick made on a crafting tree node: {@link #setOption} for that node's entry only. Other slots that take the
+     * same tag keep their item; a middle click on the bottom bar changes them all ({@link #setOptionForItem}). The
+     * replaced item is noted for the group, so its sub-recipe rows stay in the saved group but leave the tree (see
+     * {@link #staleSubRecipes}). A false return means nothing changed.
+     */
+    public static boolean setOptionForNode(Page page, int groupId, Entry source, String itemId) {
+        if (!hasOptions(source) || !source.options.contains(itemId)) return false;
+        Set<String> replaced = new HashSet<>();
+        boolean changed = applyPick(source, itemId, replaced);
+        if (changed) {
+            noteReplaced(page, groupId, replaced);
+            save();
+        }
+        return changed;
+    }
+
+    /**
+     * The option sets of the entries of {@code groupId} on {@code page} that take {@code itemId} now, one per distinct
+     * set, in the order found. Empty when no entry does. Feeds the chooser of a middle click on a bottom-bar item.
+     */
+    public static List<List<String>> optionSetsOfItem(Page page, int groupId, String itemId) {
+        List<List<String>> sets = new ArrayList<>();
+        Set<Set<String>> seen = new HashSet<>();
+        for (Entry e : page.entries) {
+            if (e.groupId != groupId || !hasOptions(e) || !itemId.equals(e.itemId())) continue;
+            if (seen.add(new HashSet<>(e.options))) sets.add(e.options);
+        }
+        return sets;
+    }
+
+    /**
+     * A pick from a crafting tree's bottom bar: {@code toItem} for every entry of {@code groupId} on {@code page} that
+     * takes {@code fromItem} now and accepts {@code toItem}. The other entries stay as they are. One save. A false
+     * return means nothing changed.
+     */
+    public static boolean setOptionForItem(Page page, int groupId, String fromItem, String toItem) {
+        Set<String> replaced = new HashSet<>();
+        boolean changed = false;
+        for (Entry e : page.entries) {
+            if (e.groupId != groupId || !hasOptions(e) || !fromItem.equals(e.itemId()) || !e.options.contains(toItem)) {
+                continue;
+            }
+            changed |= applyPick(e, toItem, replaced);
+        }
+        if (changed) {
+            noteReplaced(page, groupId, replaced);
+            save();
+        }
+        return changed;
+    }
+
+    /** The items the picks of a group have replaced in this session (see {@link #REPLACED}); empty when none. */
+    public static Set<String> replacedItems(Page page, int groupId) {
+        Map<Integer, Set<String>> byGroup = REPLACED.get(page);
+        Set<String> items = byGroup == null ? null : byGroup.get(groupId);
+        return items == null ? Set.of() : Collections.unmodifiableSet(items);
+    }
+
+    private static void noteReplaced(Page page, int groupId, Set<String> items) {
+        if (items.isEmpty()) return;
+        REPLACED.computeIfAbsent(page, k -> new HashMap<>())
+            .computeIfAbsent(groupId, k -> new HashSet<>())
+            .addAll(items);
+    }
+
+    private static void forgetReplaced(Page page, int groupId) {
+        Map<Integer, Set<String>> byGroup = REPLACED.get(page);
+        if (byGroup != null) byGroup.remove(groupId);
+    }
+
+    /** {@link #applyOption}, and the item it replaced is noted in {@code replaced}. */
+    private static boolean applyPick(Entry entry, String itemId, Set<String> replaced) {
+        String before = entry.itemId();
+        boolean changed = applyOption(entry, itemId);
+        if (changed && !before.equals(entry.itemId())) replaced.add(before);
+        return changed;
+    }
+
+    /**
+     * #39: after a pick that replaced some items, the recipes that only made those items (or an ingredient of such a
+     * recipe, recursively) are stale: drawn unlinked in the tree until the next T-refresh. The replaced items are the
+     * session's ({@link #replacedItems}). This returns the recipe ids
+     * of those recipes: a recipe whose results include a replaced item, or an ingredient of a stale recipe, and that
+     * no other recipe of the group takes any result of. The group's top recipe (its first recipe row) is never stale,
+     * and plain items are never touched. Read-only: the saved rows stay as they are.
+     *
+     * <p>
+     * Saved rows carry no mark of a tree row, so a recipe the player added by hand that makes a replaced item, and that
+     * nothing else of the group takes, is hidden from the tree too, though it is not deleted.
+     * </p>
+     */
+    public static Set<String> staleSubRecipes(Page page, int groupId) {
+        Set<String> stale = new HashSet<>();
+        Set<String> replaced = replacedItems(page, groupId);
+        if (replaced.isEmpty()) return stale;
+        String top = null;
+        for (Entry e : page.entries) {
+            if (e.groupId == groupId && e.isRecipe()) {
+                top = e.recipeId;
+                break;
+            }
+        }
+        Set<String> gone = new HashSet<>(replaced);
+        boolean found = true;
+        while (found) {
+            found = false;
+            Set<String> needed = new HashSet<>();
+            Map<String, List<Entry>> rows = new LinkedHashMap<>();
+            for (Entry e : page.entries) {
+                if (e.groupId != groupId || !e.isRecipe() || stale.contains(e.recipeId)) continue;
+                if (e.type == ChainItem.Type.INGREDIENT) needed.add(e.itemId());
+                if (!e.recipeId.equals(top)) rows.computeIfAbsent(e.recipeId, k -> new ArrayList<>()).add(e);
+            }
+            for (Map.Entry<String, List<Entry>> recipe : rows.entrySet()) {
+                List<Entry> recipeRows = recipe.getValue();
+                boolean madeGone = recipeRows.stream()
+                    .anyMatch(e -> e.type == ChainItem.Type.RESULT && gone.contains(e.itemId()));
+                boolean takenBack = recipeRows.stream()
+                    .anyMatch(e -> e.type == ChainItem.Type.RESULT && needed.contains(e.itemId()));
+                if (!madeGone || takenBack) continue;
+                stale.add(recipe.getKey());
+                for (Entry e : recipeRows) {
+                    if (e.type == ChainItem.Type.INGREDIENT) gone.add(e.itemId());
+                }
+                found = true;
+            }
+        }
+        return stale;
+    }
+
+    /** Sets the item and the picked flag of an option entry, without saving. False when the item cannot be made. */
+    private static boolean applyOption(Entry entry, String itemId) {
         boolean changed = false;
         if (!itemId.equals(entry.itemId())) {
             ItemStack chosen = FluidStacks.stackOf(itemId);
             if (chosen.isEmpty()) return false;
             entry.key = new Calculator.StackKey(chosen);
+            entry.rawComponents = null;
             changed = true;
         }
         // the player's pick also counts when it is the item already shown: the slot then keeps it (#39)
@@ -1019,7 +1369,6 @@ public final class Bookmarks {
             entry.picked = true;
             changed = true;
         }
-        if (changed) save();
         return changed;
     }
 
@@ -1114,9 +1463,22 @@ public final class Bookmarks {
      * carries its {@link Entry} as payload). Empty when the group's crafting chain is off or has no recipes.
      */
     public static List<ChainItem> chainItems(Page page, int groupId) {
+        return chainItems(page, groupId, Set.of());
+    }
+
+    /**
+     * {@link #chainItems(Page, int)} for the tree and the steps view: without the rows of the stale sub-recipes (see
+     * {@link #staleSubRecipes}), so the group shows no sub-recipe row that a pick has left behind.
+     */
+    public static List<ChainItem> treeChainItems(Page page, int groupId) {
+        return chainItems(page, groupId, staleSubRecipes(page, groupId));
+    }
+
+    private static List<ChainItem> chainItems(Page page, int groupId, Set<String> excluded) {
         List<ChainItem> items = new ArrayList<>();
         if (chain(page, groupId) == null) return items;
         for (Entry e : page.entries) {
+            if (e.isRecipe() && excluded.contains(e.recipeId)) continue;
             // #39: the crafting tree's maths take a tag slot's ingredient as exactly the item its slot
             // chose, without the other items it also accepts. Kept wide, a favorited sub-recipe of another accepted
             // item went on supplying the slot after a chooser pick (its result still matched through the options), so
@@ -1129,7 +1491,7 @@ public final class Bookmarks {
 
     /** #39: the chain item of a picked tag slot: the chosen item only, not every item the slot accepts. */
     private static ChainItem pickedChain(Entry e) {
-        return new ChainItem(e.itemId(), e.recipeId, e.type, e.factor, e.multiplier(), null, e);
+        return new ChainItem(e.itemId(), e.recipeId, e.type, e.factor, e.multiplier(), null, e, 0, e.chanced);
     }
 
     /**
@@ -1154,6 +1516,14 @@ public final class Bookmarks {
     public static ChainDetails.Calc calc(Page page, Entry entry) {
         ChainDetails d = chain(page, entry.groupId);
         return d == null ? null : d.calculated.get(entry);
+    }
+
+    /**
+     * The planned amount of a recipe row. A chanced result is never planned (it may not drop), so its amount stays 0 and
+     * the panel draws no number for it.
+     */
+    public static long plannedAmount(boolean chanced, long factor, long runs) {
+        return chanced ? 0 : factor * runs;
     }
 
     /** The amount to draw: the calculated one in a crafting-chain group, else the stored one. */
@@ -1215,7 +1585,7 @@ public final class Bookmarks {
             }
             for (Entry e : page.entries) {
                 if (e.isRecipe() && e.groupId == groupId && multipliers.containsKey(e.recipeId)) {
-                    e.amount = e.factor * multipliers.get(e.recipeId);
+                    e.amount = plannedAmount(e.chanced, e.factor, multipliers.get(e.recipeId));
                 }
             }
             save();
