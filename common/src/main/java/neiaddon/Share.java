@@ -124,7 +124,7 @@ public final class Share {
                 if (!stack.isEmpty()) {
                     // built like JEI's own item chat links: plain text carrying the click and the item hover
                     
-                    clickable = Component.literal("[" + stack.getHoverName().getString() + "]")
+                    clickable = Component.literal("[" + FluidStacks.name(stack).getString() + "]")
                         .withStyle(style -> style.withColor(ChatFormatting.AQUA).withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_ITEM, new HoverEvent.ItemStackInfo(stack))));
                 }
             } catch (RuntimeException ignored) {

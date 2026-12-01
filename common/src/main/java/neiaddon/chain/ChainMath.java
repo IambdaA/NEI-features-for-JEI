@@ -6,8 +6,12 @@
  * NotEnoughItems contributors. Licensed under the GNU Lesser General Public License, version 3 or (at your option)
  * any later version.
  *
- * Left out on purpose (NEI handles them, this addon does not): drop chances and fluids (JEI gives no chance data on a
- * recipe slot, and the addon only knows items), GregTech's tool durability ({@code GT.ToolStats}).
+ * Left out on purpose (NEI handles them, this addon does not): GregTech's tool durability ({@code GT.ToolStats}).
+ *
+ * <p>
+ * A recipe result that drops only with a chance below 100% ({@link ChainItem#chanced}) stays in the lists so the tree
+ * can show it. The maths never counts it as made. The chain neither makes it nor keeps it as a leftover. An ingredient
+ * whose only producer is such a result stays missing and is listed as something to gather.
  */
 package neiaddon.chain;
 
@@ -20,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import neiaddon.chain.ContainerOps.Held;
 import neiaddon.chain.ContainerOps.Use;
 
@@ -59,15 +64,28 @@ public class ChainMath {
 
     protected ChainMath(List<ChainItem> recipeItems, Set<String> collapsedRecipes) {
         final Map<String, Long> multipliers = new LinkedHashMap<>();
+        // #52: a caller that merged two bookmark groups can hand the very same recipe row over twice. Its identity
+        // here is (source, type, recipeId, item), the same one ChainItem.equals and requiredAmount already use, so a
+        // second copy adds nothing: it would only be indexed twice in ingredientsByRecipe and summed twice in
+        // getMissedItems. A duplicated result still takes part in the max-multiplier merge below. Plain items are
+        // not deduped: the same item bookmarked from two different recipes is a normal state, and pulling wants both.
+        final Set<ChainItem> taken = new HashSet<>();
 
         for (ChainItem item : recipeItems) {
             if (item.recipeId == null || item.type == ChainItem.Type.ITEM) {
                 this.initialItems.add(item.copyWithMultiplier(item.multiplier));
             } else if (item.type == ChainItem.Type.INGREDIENT) {
-                this.recipeIngredients.add(item.copyWithMultiplier(0));
+                if (taken.add(item)) {
+                    this.recipeIngredients.add(item.copyWithMultiplier(0));
+                }
             } else {
-                this.recipeResults.add(item.copyWithMultiplier(0));
-                multipliers.merge(item.recipeId, item.multiplier, Math::max);
+                // a chanced result is listed, but it adds no run of its recipe (see the class comment)
+                if (!item.chanced) {
+                    multipliers.merge(item.recipeId, item.multiplier, Math::max);
+                }
+                if (taken.add(item)) {
+                    this.recipeResults.add(item.copyWithMultiplier(0));
+                }
             }
         }
 
@@ -142,7 +160,7 @@ public class ChainMath {
         final List<ChainItem> rootIngredients = new ArrayList<>();
 
         for (ChainItem item : this.recipeResults) {
-            if (this.outputRecipes.containsKey(item.recipeId) && !ROOT_RECIPE_ID.equals(item.recipeId)) {
+            if (!item.chanced && this.outputRecipes.containsKey(item.recipeId) && !ROOT_RECIPE_ID.equals(item.recipeId)) {
                 final long amount = item.amount(this.outputRecipes.get(item.recipeId));
                 rootIngredients.add(new ChainItem(item.item, ROOT_RECIPE_ID, ChainItem.Type.INGREDIENT, amount, 1, null, null));
             }
@@ -156,6 +174,32 @@ public class ChainMath {
         rebuildRecipeIndex();
 
         return ROOT_RECIPE_ID;
+    }
+
+    /**
+     * The result of a recipe that names it (its icon, its name): the first result that is not chanced; when every result
+     * of the recipe is chanced, the first of them. Null when the list has no result of the recipe.
+     */
+    public static ChainItem leadResult(List<ChainItem> results, String recipeId) {
+        ChainItem first = null;
+        for (ChainItem item : results) {
+            if (!recipeId.equals(item.recipeId)) continue;
+            if (!item.chanced) return item;
+            if (first == null) first = item;
+        }
+        return first;
+    }
+
+    /**
+     * Whether a planned recipe (not the root) makes an item with this plain id. A chanced result never counts, since the
+     * chain cannot rely on it. {@code plainOf} strips the worn-subtype mark from an item id.
+     */
+    public static boolean makesItem(List<ChainItem> results, String plainId, Function<String, String> plainOf) {
+        for (ChainItem result : results) {
+            if (result.recipeId != null && !ROOT_RECIPE_ID.equals(result.recipeId) && !result.chanced
+                && plainId.equals(plainOf.apply(result.item))) return true;
+        }
+        return false;
     }
 
     public static ChainMath of(List<ChainItem> chainItems) {
@@ -177,6 +221,7 @@ public class ChainMath {
         }
 
         for (ChainItem item : this.recipeResults) {
+            if (item.chanced) continue; // no producer: see the class comment
             this.resultsByRecipe.computeIfAbsent(item.recipeId, k -> new ArrayList<>())
                 .add(item);
         }
@@ -197,7 +242,7 @@ public class ChainMath {
                 ChainItem prefItem = null;
 
                 for (ChainItem item : this.recipeResults) {
-                    if (!item.emptyFactor() && !visited.contains(item.recipeId) && item.containsItems(ingrItem)) {
+                    if (!item.chanced && !item.emptyFactor() && !visited.contains(item.recipeId) && item.containsItems(ingrItem)) {
 
                         if ((activeItem == null || item.amount(1) > activeItem.amount(1))
                             && ingrItem.item.equals(item.item)) {
@@ -345,6 +390,7 @@ public class ChainMath {
         final Map<String, Long> missed = new LinkedHashMap<>();
 
         for (ChainItem item : this.recipeResults) {
+            if (item.chanced) continue; // a chanced result is never a leftover
             long amount = item.amount() - this.requiredAmount.getOrDefault(item, 0L);
             if (amount > 0) {
                 missed.merge(item.item, amount, Long::sum);

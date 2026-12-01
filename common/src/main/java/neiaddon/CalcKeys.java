@@ -3,7 +3,11 @@ package neiaddon;
 import com.mojang.blaze3d.platform.InputConstants;
 import java.util.Optional;
 import mezz.jei.api.constants.VanillaTypes;
+import mezz.jei.api.ingredients.IIngredientHelper;
+import mezz.jei.api.ingredients.IIngredientType;
 import mezz.jei.api.ingredients.ITypedIngredient;
+import mezz.jei.api.runtime.IIngredientManager;
+import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
@@ -183,6 +187,7 @@ public final class CalcKeys {
     }
 
     private static boolean warnedTextFields;
+    private static boolean warnedIngredientCopy;
 
     /** Per screen class, its text box fields (AE2's search, the creative search): looked up once. */
     private static final ClassValue<java.util.List<java.lang.reflect.Field>> TEXT_FIELDS = new ClassValue<>() {
@@ -231,6 +236,59 @@ public final class CalcKeys {
         return false;
     }
 
+    /**
+     * The name (or the id) of the ingredient under the mouse when it is none of the item or fluid kinds handled by the
+     * caller: JEI's list, its bookmark list, then a recipe slot. Null when there is none or JEI would not tell.
+     */
+    private static String copyAnyIngredient(boolean name) {
+        if (!Calculator.available()) return null;
+        try {
+            IJeiRuntime rt = Calculator.runtime;
+            IIngredientManager manager = rt.getIngredientManager();
+            Optional<ITypedIngredient<?>> hit = rt.getIngredientListOverlay()
+                .getIngredientUnderMouse();
+            if (hit.isEmpty()) {
+                hit = rt.getBookmarkOverlay()
+                    .getIngredientUnderMouse();
+            }
+            if (hit.isPresent()) return copyText(manager, hit.get(), name);
+            for (IIngredientType<?> type : manager.getRegisteredIngredientTypes()) {
+                String text = copyText(rt, manager, type, name);
+                if (text != null) return text;
+            }
+        } catch (RuntimeException | LinkageError e) {
+            if (!warnedIngredientCopy) {
+                warnedIngredientCopy = true;
+                NeiAddon.LOGGER.warn("Could not copy the name or id of a JEI ingredient; nothing was copied", e);
+            }
+        }
+        return null;
+    }
+
+    private static <T> String copyText(IJeiRuntime rt, IIngredientManager manager, IIngredientType<T> type, boolean name) {
+        // items and fluids are the caller's job
+        if (type == VanillaTypes.ITEM_STACK || type == rt.getJeiHelpers()
+            .getPlatformFluidHelper()
+            .getFluidIngredientType()) return null;
+        Optional<T> under = rt.getRecipesGui()
+            .getIngredientUnderMouse(type);
+        return under.isPresent() ? copyText(manager.getIngredientHelper(type), under.get(), name) : null;
+    }
+
+    private static <T> String copyText(IIngredientManager manager, ITypedIngredient<T> typed, boolean name) {
+        IIngredientType<T> type = typed.getType();
+        if (type == VanillaTypes.ITEM_STACK || type == Calculator.runtime.getJeiHelpers()
+            .getPlatformFluidHelper()
+            .getFluidIngredientType()) return null;
+        return copyText(manager.getIngredientHelper(type), typed.getIngredient(), name);
+    }
+
+    private static <T> String copyText(IIngredientHelper<T> helper, T ingredient, boolean name) {
+        String text = name ? helper.getDisplayName(ingredient)
+            : String.valueOf(helper.getResourceLocation(ingredient));
+        return text == null || text.isBlank() || text.equals("null") ? null : text;
+    }
+
     /** While a screen (inventory, JEI recipes...) is open. */
     @SubscribeEvent
     static void onKey(ScreenEvent.KeyPressed.Pre event) {
@@ -241,9 +299,25 @@ public final class CalcKeys {
         boolean shift = McCompat.shift();
         int code = event.getKeyCode();
         if (!shift && McCompat.ctrl() && (code == GLFW.GLFW_KEY_C || code == GLFW.GLFW_KEY_X || code == GLFW.GLFW_KEY_D)) {
-            // NEI: Ctrl+C copies the item name, Ctrl+X the item id, Ctrl+D the ore dictionary names (here: tags)
+            // NEI: Ctrl+C copies the name, Ctrl+X the id, Ctrl+D the ore dictionary names (here: tags); since #50 also
+            // for fluids. A filled bucket stays an item: fluidIdOf only answers for the addon's own carriers.
             ItemStack copy = hoveredStack(screen);
-            if (!copy.isEmpty()) {
+            String fluidId = FluidStacks.fluidIdOf(copy);
+            if (fluidId != null || FluidStacks.isIngredient(copy)) {
+                // a fluid or other JEI ingredient (chemical) carrier of one of our panels or of the tree; Ctrl+D stays
+                // "nothing copied", the bucket's or bottle's item tags say nothing about it. A chemical's id is the one
+                // JEI gives it (nothing is copied while JEI cannot say).
+                if (code != GLFW.GLFW_KEY_D) {
+                    String text = code == GLFW.GLFW_KEY_C ? FluidStacks.name(copy)
+                        .getString()
+                        : fluidId != null ? fluidId : JeiIngredients.resourceId(copy);
+                    if (text != null) {
+                        Minecraft.getInstance().keyboardHandler.setClipboard(text);
+                        event.setCanceled(true);
+                        return;
+                    }
+                }
+            } else if (!copy.isEmpty()) {
                 String text = code == GLFW.GLFW_KEY_C ? FluidStacks.name(copy)
                     .getString()
                     : code == GLFW.GLFW_KEY_D ? tagsOf(copy)
@@ -252,6 +326,27 @@ public final class CalcKeys {
                 Minecraft.getInstance().keyboardHandler.setClipboard(text);
                 event.setCanceled(true);
                 return;
+            } else {
+                // no item under the mouse: a fluid of JEI's list or of a recipe slot, the same hit the A key
+                // bookmarks above; Ctrl+X gives the plain id (gtceu:molten_steel), and Ctrl+D copies nothing
+                JeiFluids.Hit fluid = JeiFluids.underMouse();
+                if (fluid != null && code != GLFW.GLFW_KEY_D) {
+                    Minecraft.getInstance().keyboardHandler
+                        .setClipboard(code == GLFW.GLFW_KEY_C ? FluidStacks.name(fluid.carrier())
+                            .getString()
+                            : FluidStacks.fluidIdOf(fluid.carrier()));
+                    event.setCanceled(true);
+                    return;
+                }
+                if (fluid == null && code != GLFW.GLFW_KEY_D) {
+                    // any other JEI ingredient type (Mekanism chemicals, ...): name or id through JEI's own helper
+                    String other = copyAnyIngredient(code == GLFW.GLFW_KEY_C);
+                    if (other != null) {
+                        Minecraft.getInstance().keyboardHandler.setClipboard(other);
+                        event.setCanceled(true);
+                        return;
+                    }
+                }
             }
         }
         Optional<ItemStack> listed = HotkeyTips.hoveredInList();
@@ -350,8 +445,18 @@ public final class CalcKeys {
                 // in an item's place a bee of Productive Bees (its own ingredient type): an entry of its own (see Bees),
                 // always one of it, and the key is used up here too, or JEI would put the bee into its own bookmark list
                 String bee = Bees.underMouse();
-                if (bee == null) return;
-                Bookmarks.toggleBee(bee, AddonConfig.BM_ITEMS_WITH_RECIPE.get() ? RecipeHearts.hoveredRecipeId() : null);
+                if (bee != null) {
+                    Bookmarks.toggleBee(bee, AddonConfig.BM_ITEMS_WITH_RECIPE.get() ? RecipeHearts.hoveredRecipeId() : null);
+                    event.setCanceled(true);
+                    return;
+                }
+                // any other JEI ingredient type (Mekanism chemicals, ...): a carrier like a fluid's, counted in mB
+                JeiIngredients.Hit other = JeiIngredients.underMouse();
+                if (other == null) return;
+                Bookmarks.toggle(
+                    other.carrier(),
+                    McCompat.ctrl() ? other.milliBuckets() : 1000,
+                    AddonConfig.BM_ITEMS_WITH_RECIPE.get() ? RecipeHearts.hoveredRecipeId() : null);
                 event.setCanceled(true);
             }
         } else if (McCompat.matches(HIDE, key) && BookmarkPanel.supports(screen)) {

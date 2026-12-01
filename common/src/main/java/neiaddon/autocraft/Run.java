@@ -49,7 +49,12 @@ final class Run {
         /**
          * The server crafts the run's chain in requests; this waits for an answer (see {@link ServerPath#sendChain}).
          */
-        SERVER_CHAIN
+        SERVER_CHAIN,
+        /**
+         * The crafting upgrade's grid refill was turned off for the clicks; this waits until it reads off on the client
+         * (see {@link Runner#refillWaitPhase}), then goes on to {@link #resumeAfterRefill}.
+         */
+        REFILL_WAIT
     }
 
     /** What {@link ToolCells#addMissingTool} did about the recipe's tools. */
@@ -101,6 +106,18 @@ final class Run {
      * emptied so the tail of the current recipe can be re-filled with one set.
      */
     static Phase resumeAfterFill = Phase.NEXT;
+
+    /** The crafting upgrade whose grid refill this run turned off; it goes back on at the run's end. Null when it did not. */
+    static Object refillUpgrade;
+
+    /** Where {@link Phase#REFILL_WAIT} goes on once the refill reads off. */
+    static Phase resumeAfterRefill = Phase.NEXT;
+
+    /** Ticks {@link Phase#REFILL_WAIT} has counted in this wait. */
+    static int refillWait;
+
+    /** How long the refill may take to read off before the run is refused (see {@link Runner#refillWaitPhase}). */
+    static final int REFILL_WAIT_TICKS = 20;
 
     /**
      * Grid slots the {@link Phase#GRID_CLEAR} case already shift-clicked (a slot that does not empty, an inventory
@@ -209,9 +226,9 @@ final class Run {
 
     /**
      * Whether this run lets the server do each visit's crafts (see {@link CraftServer}): a vanilla crafting table or
-     * inventory grid, Tinkers' Crafting Station (without a side inventory), or an AE2 crafting terminal (the visits
-     * the server crafts skip {@link Ae2Path}'s store), the addon on the server, and no earlier refusal in this run.
-     * Off, the clicks below do the work.
+     * inventory grid, Tinkers' Crafting Station (a side chest counts as storage), or an AE2 crafting terminal (the
+     * visits the server crafts skip {@link Ae2Path}'s store), the addon on the server, and no earlier refusal in this
+     * run. Off, the clicks below do the work.
      */
     static boolean serverCraft;
 
@@ -423,6 +440,12 @@ final class Run {
 
     /** What each storage slot and main inventory slot held then (only when storageStart is not empty). */
     static final Map<Slot, ItemStack> slotStart = new HashMap<>();
+
+    /** Per item, when the give-back starts: what the storage and the player's inventory hold. */
+    static final Map<String, Long> giveBackStorage = new HashMap<>(), giveBackPlayer = new HashMap<>();
+
+    /** Per item, when the second pass starts: what the player's inventory holds. */
+    static final Map<String, Long> reclaimStart = new HashMap<>();
 
     /** Items the give-back is done with (all owed went back, or the storage took no more). */
     static final java.util.Set<String> givenBack = new java.util.HashSet<>();

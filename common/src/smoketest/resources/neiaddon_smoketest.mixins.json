@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "neiaddon.smoketest.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "client": ["InputConstantsMixin", "BookmarkDragMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

@@ -31,15 +31,12 @@ import neiaddon.event.SubscribeEvent;
 public final class JeiGive {
 
     /**
-     * A safety ceiling, not a limit a real plan reaches: at most this many stacks of one item per give (64,000 of a
-     * stackable item; 128 LV Cutters need 11,264 copper). It stops a runaway amount from sending millions of packets in
-     * one key press.
+     * The amount a give hands out: the count, but at most {@code giveMaxStacks} stacks of the item (config, default
+     * 1000). A safety ceiling that no real plan reaches: 1000 stacks is 64,000 of a stackable item, and 128 LV
+     * Cutters need 11,264 copper. It stops a runaway amount from sending millions of packets in one key press.
      */
-    static final int MAX_GIVE_STACKS = 1000;
-
-    /** The amount a give hands out: the count, but at most {@link #MAX_GIVE_STACKS} stacks of the item. */
     public static long ceiling(long count, int max) {
-        return Math.min(count, (long) max * MAX_GIVE_STACKS);
+        return Math.min(count, (long) max * AddonConfig.GIVE_MAX_STACKS.get());
     }
 
     private static boolean failed;

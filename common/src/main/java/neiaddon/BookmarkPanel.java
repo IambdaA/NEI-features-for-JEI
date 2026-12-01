@@ -105,6 +105,7 @@ public final class BookmarkPanel {
     private static int gridPage;
     private static int px, py, pw, gridTop, cols, rows, footY, band, scrW, scrH, top, bottomEdge, columnW;
     private static boolean active;
+    private static boolean laidOut;
     private static int lastMx, lastMy;
 
     // strip drag (grouping)
@@ -112,6 +113,7 @@ public final class BookmarkPanel {
     private static int dragStartRow, dragEndRow;
     private static boolean dragMoved;
     private static int dragButton;
+    private static double dragPressX, dragPressY;
     // item reorder drag (reorderRecipe: the recipe the dragged slot stands for, null for a plain item)
     private static Bookmarks.Entry reorder;
     private static String reorderRecipe;
@@ -125,6 +127,8 @@ public final class BookmarkPanel {
     private static boolean draggingOut;
     /** How far (in GUI pixels) the mouse moves with the button down before a press on a bookmark is a drag. */
     private static final int DRAG_START = 4;
+    /** Pixels the mouse moves inside one strip row before it counts as a drag that makes a group. */
+    private static final int ONE_ROW_DRAG = 6;
 
     private BookmarkPanel() {}
 
@@ -144,6 +148,11 @@ public final class BookmarkPanel {
     /** Whether the last {@link #layout} found room for the panel (shown and at least one row and column). */
     static boolean isActive() {
         return active;
+    }
+
+    /** Whether {@link #layout} has run at least once (before that the panel is not active yet, only not known). */
+    static boolean isLaidOut() {
+        return laidOut;
     }
 
     public static void toggleHidden() {
@@ -214,6 +223,7 @@ public final class BookmarkPanel {
         footY = y1 - PAD - BTN;
         // a column too narrow for the page arrows hides the panel instead of drawing them over the container
         active = !isHidden() && cols >= 1 && rows >= 1 && columnW >= 64;
+        laidOut = true;
     }
 
     /** How many slots a free area of this size holds (what the panel would have there), for picking the best way around an obstacle. */
@@ -1260,7 +1270,8 @@ public final class BookmarkPanel {
         if (again) {
             // Shift + Ctrl + C: what the inventory already holds is crafted again on top
             for (ChainItem item : m.recipeResults) {
-                if (item.emptyFactor() || !m.outputRecipes.containsKey(item.recipeId)) continue;
+                // a chanced result may not drop, so it never raises the runs of its recipe
+                if (item.emptyFactor() || item.chanced || !m.outputRecipes.containsKey(item.recipeId)) continue;
                 long amount = have.getOrDefault(item.item, 0L);
                 if (amount < item.amount()) continue;
                 long itemAmount = item.amount(m.outputRecipes.get(item.recipeId));
@@ -1692,6 +1703,8 @@ public final class BookmarkPanel {
                 dragMode = button == 0 ? 1 : 2;
                 dragButton = button;
                 dragMoved = false;
+                dragPressX = mx;
+                dragPressY = my;
                 dragStartRow = dragEndRow = sr;
             }
             return;
@@ -1784,10 +1797,15 @@ public final class BookmarkPanel {
         try {
             RecipeLookup.Target<?> target = RecipeLookup.findTarget(recipeId, c.entry().key.sample);
             if (target == null) return false;
+            Screen before = McCompat.screen();
             target.show(List.of(FluidStacks.focus(rt, RecipeIngredientRole.OUTPUT, c.entry().key.sample)));
-            return true;
+            // under TooManyRecipeViewers a recipe that did not open falls back to the item's recipes
+            return !(EmiCompat.tmrv() && McCompat.screen() == before);
         } catch (RuntimeException ex) {
-            NeiAddon.LOGGER.warn("Could not open the bookmarked recipe {}", recipeId, ex);
+            if (!warnedBookmarkedRecipe) {
+                warnedBookmarkedRecipe = true;
+                NeiAddon.LOGGER.warn("Could not open the bookmarked recipe {} (this is logged once per session)", recipeId, ex);
+            }
             return false;
         }
     }
@@ -1798,13 +1816,29 @@ public final class BookmarkPanel {
         else showRecipes(e.key.sample, role);
     }
 
+    private static boolean warnedShowNothing;
+    private static boolean warnedBookmarkedRecipe;
+
     static void showRecipes(ItemStack stack, RecipeIngredientRole role) {
         var rt = Calculator.runtime;
         // nothing to ask JEI about (a bookmark with no item behind it, see Bees)
         if (rt == null || stack.isEmpty()) return;
+        // TooManyRecipeViewers: its recipes gui only hands the focus to EMI, so ask EMI directly for a plain item
+        // (not a fluid or other ingredient carrier, which keep the focus path) and check that a screen opened
+        boolean tmrv = EmiCompat.tmrv() && EmiCompat.present();
+        Screen before = McCompat.screen();
+        if (tmrv && FluidStacks.fluidIdOf(stack) == null && !FluidStacks.isIngredient(stack)
+            && EmiCompat.showStack(stack, role == RecipeIngredientRole.OUTPUT)) return;
         var focus = FluidStacks.focus(rt, role, stack);
         rt.getRecipesGui()
             .show(focus);
+        if (tmrv && McCompat.screen() == before && !warnedShowNothing) {
+            warnedShowNothing = true;
+            NeiAddon.LOGGER.warn(
+                "No recipe screen opened for the bookmark {} ({}); it has no recipes, or EMI could not show them (this is logged once per session)",
+                stack.getItem(),
+                role);
+        }
     }
 
     @SubscribeEvent(priority = EventPriority.HIGH)
@@ -1812,7 +1846,13 @@ public final class BookmarkPanel {
         if (!applies(event.getScreen()) || !active) return;
         if (dragMode != 0) {
             int row = clampRow(event.getMouseY());
-            if (row != dragStartRow) dragMoved = true;
+            // a drag inside one row makes a group from an ungrouped row (two bookmarks side by side are one row, issue #54);
+            // a click on a group's row, and any right click, keeps its meaning however much the hand moves
+            double dx = event.getMouseX() - dragPressX;
+            double dy = event.getMouseY() - dragPressY;
+            boolean oneRow = dragMode == 1 && rowGroup.getOrDefault(dragStartRow, Bookmarks.NO_GROUP) == Bookmarks.NO_GROUP
+                && dx * dx + dy * dy > ONE_ROW_DRAG * ONE_ROW_DRAG;
+            if (row != dragStartRow || oneRow) dragMoved = true;
             if (dragMoved) dragEndRow = row;
             event.setCanceled(true);
         } else if (reorder != null || moveGroup >= 0) {

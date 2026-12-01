@@ -36,8 +36,17 @@ public final class EmiCompat {
         /** The item of EMI's item list (an index or favorites sidebar stack) under the point, empty when none or not an item. */
         ItemStack sidebarStackAt(int x, int y);
 
+        /** Whether EMI shows its own tooltip at the point (the stack under the mouse, as EMI's tooltip finds it). */
+        boolean tooltipAt(int x, int y);
+
+        /** Whether EMI has a crafting-grid handler for the open screen, when that screen is this menu's. */
+        boolean craftingMenu(AbstractContainerMenu menu);
+
         /** Every EMI recipe that makes the stack (an item, or a fluid carrier), as shapes; empty when there are none. */
         List<RecipeShape> recipesFor(ItemStack stack);
+
+        /** Every EMI recipe that takes the stack as an input, with its shape and handle; empty when there are none. */
+        List<Found> recipesUsing(ItemStack stack);
 
         /** The EMI recipe with this addon recipe id, as a shape carrying recipeId and a handle, or null. hint = an item it makes. */
         Found find(String recipeId, ItemStack hint);
@@ -78,8 +87,12 @@ public final class EmiCompat {
         /**
          * Once per client tick: the EMI favorites added since the last tick become bookmarks when panelShown (and are
          * removed from EMI's favorites); otherwise they stay EMI's. Favorites with a recipe context are left alone.
+         * panelPending: the panel will show but hasn't been laid out yet, so new favorites wait for a later tick.
          */
-        void favoritesTick(boolean panelShown);
+        void favoritesTick(boolean panelShown, boolean panelPending);
+
+        /** Opens EMI's recipe screen for the item: its recipes (recipes true) or the recipes that use it. */
+        void showStack(ItemStack stack, boolean recipes);
     }
 
     /** One EMI recipe as a transfer target. Implementations never throw. */
@@ -92,6 +105,11 @@ public final class EmiCompat {
 
         /** Whether EMI can fill the open screen's grid with one craft now. */
         boolean canFill(AbstractContainerMenu menu);
+
+        /** The same for a background scan (the craftables panel): why it can't is logged at debug only. */
+        default boolean canFillQuietly(AbstractContainerMenu menu) {
+            return canFill(menu);
+        }
 
         /** Fills the grid (max: as many crafts as fit); true when done. */
         boolean fill(AbstractContainerMenu menu, boolean max);
@@ -134,6 +152,9 @@ public final class EmiCompat {
 
         /** A mouse press on EMI's recipe screen: true when one of the buttons took it (the click is then not EMI's). */
         boolean click(Screen screen, double mouseX, double mouseY, int button);
+
+        /** Everything the recipe slot under the point accepts, read from EMI's slot widgets (no heart needed); empty when none. */
+        List<RecipeShape.Alt> altsAt(Screen screen, int mouseX, int mouseY);
     }
 
     /**
@@ -211,8 +232,10 @@ public final class EmiCompat {
     private static volatile Boolean installed;
     /** Whether EMI was loading at the last check (see {@link #loading}). */
     private static volatile boolean wasLoading;
-    private static final boolean[] warnedAreas = new boolean[3];
+    private static final boolean[] warnedAreas = new boolean[4];
     private static boolean warnedRender;
+    private static boolean tooltipFailed;
+    private static boolean craftingFailed;
     private static boolean warnedClick;
     private static boolean warnedSearchTick;
     private static boolean warnedSearchRender;
@@ -238,6 +261,38 @@ public final class EmiCompat {
     }
 
     /**
+     * Whether EMI shows a tooltip at the point. The addon's overlays that draw near the mouse use this to stand clear of
+     * it (the preview). False without EMI, and after one failure (logged once).
+     */
+    public static boolean emiTooltipAt(int x, int y) {
+        Hooks h = hooks;
+        if (h == null || tooltipFailed) return false;
+        try {
+            return h.tooltipAt(x, y);
+        } catch (RuntimeException | LinkageError e) {
+            tooltipFailed = true;
+            NeiAddon.LOGGER.warn("Could not ask EMI for its tooltip; the preview stops checking it", e);
+            return false;
+        }
+    }
+
+    /**
+     * Whether EMI has a crafting-grid handler for the open screen, when that screen is this menu's. A result slot of such a
+     * menu can take the grid's crafts as a JEI transfer would. False without EMI, and after one failure (logged once).
+     */
+    public static boolean emiCraftingMenu(AbstractContainerMenu menu) {
+        Hooks h = hooks;
+        if (h == null || craftingFailed) return false;
+        try {
+            return h.craftingMenu(menu);
+        } catch (RuntimeException | LinkageError e) {
+            craftingFailed = true;
+            NeiAddon.LOGGER.warn("Could not ask EMI for its crafting handlers; its grids are not used as transfer targets", e);
+            return false;
+        }
+    }
+
+    /**
      * Whether EMI is installed, known from the start of the game (unlike {@link #present()}, which waits for EMI to load the
      * addon's plugin). EMI then shows its own item list instead of JEI's, so the features built on JEI's list stand aside.
      */
@@ -254,6 +309,48 @@ public final class EmiCompat {
         }
         installed = known;
         return known;
+    }
+
+    /** Whether TooManyRecipeViewers (EMI running JEI's plugins) is installed; cached once the loader can answer. */
+    private static volatile Boolean tmrv;
+
+    /**
+     * Whether TooManyRecipeViewers is installed. It gives the addon JEI's API but none of JEI's screens, so the lookups
+     * that read JEI's list overlay, lookup history and bookmark list stand aside instead of warning.
+     */
+    public static boolean tmrv() {
+        Boolean known = tmrv;
+        if (known != null) return known;
+        try {
+            known = Platform.get()
+                .modDisplayName("toomanyrecipeviewers")
+                .isPresent();
+        } catch (RuntimeException | LinkageError e) {
+            // the loader's mod list is not ready yet: ask again later
+            return false;
+        }
+        tmrv = known;
+        if (known) NeiAddon.LOGGER.info("TooManyRecipeViewers found: JEI's item list, lookup history and bookmark list are not there, the addon uses EMI's");
+        return known;
+    }
+
+    private static boolean altsAtFailed;
+
+    /**
+     * The alternatives of the slot of EMI's recipe screen under the point, read straight from EMI's slot widgets, so it works
+     * for a recipe that got no heart. Empty without EMI, off its recipe screen, and for good after one failure (logged once).
+     */
+    public static List<RecipeShape.Alt> recipeSlotAlts(Screen screen, int x, int y) {
+        RecipeScreenHooks h = recipeScreen;
+        if (h == null || altsAtFailed || !isRecipeScreen(screen)) return List.of();
+        try {
+            List<RecipeShape.Alt> alts = h.altsAt(screen, x, y);
+            return alts == null ? List.of() : alts;
+        } catch (RuntimeException | LinkageError e) {
+            altsAtFailed = true;
+            NeiAddon.LOGGER.warn("Could not read the slot under the mouse on EMI's recipe screen; the ingredient list there needs a heart", e);
+            return List.of();
+        }
     }
 
     /** EMI's item list, or null (no EMI, no list shown, or the layout could not be read). */
@@ -466,16 +563,35 @@ public final class EmiCompat {
     }
 
     private static boolean favoritesFailed;
+    private static boolean showFailed;
+
+    /**
+     * Opens EMI's own recipe screen for an item (EmiApi.displayRecipes / displayUses). True when the screen changed, false
+     * without EMI, after a failure (one warning), or when EMI had nothing to open.
+     */
+    public static boolean showStack(ItemStack stack, boolean recipes) {
+        Hooks h = hooks;
+        if (h == null || showFailed || stack.isEmpty() || !recipesAvailable() || loading()) return false;
+        Screen before = McCompat.screen();
+        try {
+            h.showStack(stack, recipes);
+        } catch (RuntimeException | LinkageError e) {
+            showFailed = true;
+            NeiAddon.LOGGER.warn("Could not open EMI's recipe screen for an item", e);
+            return false;
+        }
+        return McCompat.screen() != before;
+    }
 
     /**
      * Turns the EMI favorites added since the last tick into bookmarks while the bookmark panel is shown (see
      * {@link Hooks#favoritesTick}). Not while EMI loads. A failure turns it off for good (one warning is logged).
      */
-    static void favoritesTick(boolean panelShown) {
+    static void favoritesTick(boolean panelShown, boolean panelPending) {
         Hooks h = hooks;
         if (h == null || favoritesFailed || !recipesAvailable() || loading()) return;
         try {
-            h.favoritesTick(panelShown);
+            h.favoritesTick(panelShown, panelPending);
         } catch (RuntimeException | LinkageError e) {
             favoritesFailed = true;
             NeiAddon.LOGGER.warn("Could not turn EMI favorites into bookmarks; A over EMI's lists makes EMI favorites again", e);
@@ -509,6 +625,17 @@ public final class EmiCompat {
         if (!recipesAvailable() || loading()) return null;
         try {
             return hooks.recipesFor(stack);
+        } catch (RuntimeException | LinkageError e) {
+            recipesFailed(e);
+            return null;
+        }
+    }
+
+    /** Every EMI recipe that takes the stack as an input, or null when EMI's recipes cannot be used right now. */
+    public static List<Found> recipesUsing(ItemStack stack) {
+        if (!recipesAvailable() || loading()) return null;
+        try {
+            return hooks.recipesUsing(stack);
         } catch (RuntimeException | LinkageError e) {
             recipesFailed(e);
             return null;
@@ -688,7 +815,8 @@ public final class EmiCompat {
             // EMI reads A over its lists first and makes a favorite; while the bookmark panel is shown that favorite
             // becomes a bookmark (isActive: drawn at its last frame, so not when the window has no room for it)
             Screen shown = McCompat.screen();
-            favoritesTick(BookmarkPanel.supports(shown) && !BookmarkPanel.isHidden() && BookmarkPanel.isActive());
+            boolean wanted = BookmarkPanel.supports(shown) && !BookmarkPanel.isHidden();
+            favoritesTick(wanted && BookmarkPanel.isActive(), wanted && !BookmarkPanel.isLaidOut());
         }
         RecipeSearchHooks search = recipeSearch;
         if (search == null) return;
@@ -745,7 +873,45 @@ public final class EmiCompat {
         add(out, 0, "bookmark panel", () -> BookmarkPanel.emiArea(screen));
         add(out, 1, "quantity field", QuantityField::extraAreas);
         add(out, 2, "craftables panel", CraftablesPanel::extraAreas);
+        add(out, 3, "FTB Library buttons", () -> ftbButtons(screen));
         return out;
+    }
+
+    private static java.lang.reflect.Field ftbArea;
+    private static java.lang.reflect.Method ftbVisible;
+    private static boolean ftbLooked, ftbFailed;
+
+    /**
+     * FTB Library's sidebar buttons. Its Forge build tells JEI about them, which EMI passes on; its Fabric build does
+     * not, so EMI's favorites header would sit over them. Nothing without FTB Library. Where EMI already knows the area
+     * the same rectangle is given twice, which does no harm.
+     */
+    private static List<Rect2i> ftbButtons(Screen screen) {
+        if (ftbFailed) return List.of();
+        try {
+            if (!ftbLooked) {
+                ftbLooked = true;
+                Class<?> button;
+                Class<?> client;
+                try {
+                    button = Class.forName("dev.ftb.mods.ftblibrary.sidebar.SidebarGroupGuiButton");
+                    client = Class.forName("dev.ftb.mods.ftblibrary.FTBLibraryClient");
+                } catch (ClassNotFoundException e) {
+                    ftbFailed = true;
+                    return List.of();
+                }
+                ftbArea = button.getField("lastDrawnArea");
+                ftbVisible = client.getMethod("areButtonsVisible", Screen.class);
+            }
+            if (ftbArea == null || !(Boolean) ftbVisible.invoke(null, screen)) return List.of();
+            Object area = ftbArea.get(null);
+            if (!(area instanceof Rect2i r) || r.getWidth() <= 0 || r.getHeight() <= 0) return List.of();
+            return List.of(r);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            ftbFailed = true;
+            NeiAddon.LOGGER.warn("Could not read where FTB Library's sidebar buttons are; EMI may cover them", e);
+            return List.of();
+        }
     }
 
     /** One source of areas: a failure leaves out only that source and logs one warning for it. */

@@ -101,7 +101,7 @@ public final class ChainPredict {
                 if (leftover != null) counts.merge(leftover, used, Long::sum);
             }
             for (ChainItem result : math.recipeResults) {
-                if (recipeId.equals(result.recipeId) && !result.emptyFactor()) {
+                if (recipeId.equals(result.recipeId) && !result.emptyFactor() && !result.chanced) {
                     counts.merge(result.item, result.factor * n, Long::sum);
                 }
             }

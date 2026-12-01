@@ -4,9 +4,11 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import dev.emi.emi.api.EmiApi;
 import dev.emi.emi.api.recipe.EmiRecipe;
 import dev.emi.emi.api.recipe.EmiRecipeCategory;
+import dev.emi.emi.api.recipe.VanillaEmiRecipeCategories;
 import dev.emi.emi.api.stack.EmiIngredient;
 import dev.emi.emi.api.stack.EmiStack;
 import dev.emi.emi.api.stack.EmiStackInteraction;
+import dev.emi.emi.api.stack.serializer.EmiIngredientSerializer;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -36,8 +38,10 @@ import neiaddon.RecipeData;
 import neiaddon.RecipeShape;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.Fluids;
@@ -124,6 +128,16 @@ public final class EmiBridge implements EmiCompat.Hooks {
 
     private static boolean sidebarClassChecked;
 
+    /** EMI's own tooltip lookup (EmiScreenManager.render passes the same arguments to the same method). */
+    @Override
+    public boolean tooltipAt(int x, int y) {
+        // EMI shows no hover tooltip while the player holds a stack on the cursor
+        var player = net.minecraft.client.Minecraft.getInstance().player;
+        if (player != null && !player.containerMenu.getCarried().isEmpty()) return false;
+        EmiStackInteraction hit = EmiApi.getHoveredStack(x, y, false);
+        return hit != null && !hit.isEmpty();
+    }
+
     /**
      * The item of an EMI sidebar stack (the item list or the favorites) under the point. EMI's sidebar interaction is its
      * internal class, so it is recognised by its name; a stack of one item only (not a fluid, not a tag of several).
@@ -178,6 +192,54 @@ public final class EmiBridge implements EmiCompat.Hooks {
             }
         }
         return new ArrayList<>(byId.values());
+    }
+
+    /** Most crafting recipes mapped for one item; more than this is logged once and the rest are left out. */
+    private static final int MAX_USING = 64;
+    private static boolean warnedUsing;
+
+    @Override
+    public boolean craftingMenu(AbstractContainerMenu menu) {
+        return EmiTarget.gridMenu(menu);
+    }
+
+    @Override
+    public List<EmiCompat.Found> recipesUsing(ItemStack stack) {
+        List<EmiCompat.Found> found = new ArrayList<>();
+        if (stack.isEmpty()) return found;
+        // crafting-table recipes, and the other categories the open screen's EMI handler can fill; picked before mapping
+        // (mapping is the slow part). Crafting recipes come first, so the cap below keeps them.
+        AbstractContainerScreen<?> screen = EmiApi.getHandledScreen();
+        List<EmiRecipe> crafting = new ArrayList<>();
+        List<EmiRecipe> others = new ArrayList<>();
+        for (EmiRecipe r : EmiApi.getRecipeManager()
+            .getRecipesByInput(emiStackOf(stack))) {
+            try {
+                if (!usable(r)) continue;
+                if (r.getCategory().getId().equals(VanillaEmiRecipeCategories.CRAFTING.getId())) crafting.add(r);
+                else if (screen != null && EmiTarget.fillableOn(r, screen)) others.add(r);
+            } catch (RuntimeException | LinkageError e) {
+                recipeFailed(e);
+            }
+        }
+        crafting.addAll(others);
+        if (crafting.size() > MAX_USING) {
+            if (!warnedUsing) {
+                warnedUsing = true;
+                NeiAddon.LOGGER.warn("An item is in more than {} EMI recipes for this screen; the craftables panel looks at the first {}", MAX_USING, MAX_USING);
+            }
+            crafting = crafting.subList(0, MAX_USING);
+        }
+        Set<String> ids = new HashSet<>();
+        for (EmiRecipe r : crafting) {
+            try {
+                Mapped m = map(r);
+                if (m != null && ids.add(m.shape().id)) found.add(foundOf(r, m, m.shape().id));
+            } catch (RuntimeException | LinkageError e) {
+                recipeFailed(e);
+            }
+        }
+        return found;
     }
 
     @Override
@@ -424,6 +486,15 @@ public final class EmiBridge implements EmiCompat.Hooks {
         }
     }
 
+    /** EMI's own recipe screen for an item: its recipes, or the recipes that use it. */
+    @Override
+    public void showStack(ItemStack stack, boolean recipes) {
+        EmiStack emi = EmiStack.of(stack);
+        if (emi.isEmpty()) return;
+        if (recipes) EmiApi.displayRecipes(emi);
+        else EmiApi.displayUses(emi);
+    }
+
     /**
      * The other items of a recipe lose their player-set default for it (the NEI rule for one favorite per recipe): every
      * output of the recipe except keepItemId whose player-set default is this recipe.
@@ -567,9 +638,15 @@ public final class EmiBridge implements EmiCompat.Hooks {
     private static Method favoriteStack;
     private static Method removeFavorite;
     private static Method saveFavorites;
-    /** The favorites seen on the last tick (by identity), and the EMI reload generation they were seen in. */
+    /**
+     * The favorites seen on the last tick: by identity, and by what they hold (a reload makes new objects for the same
+     * saved favorites, so the content tells the old ones from a favorite added since).
+     */
     private static Set<Object> seenFavorites;
-    private static int seenGeneration = -1;
+    private static Set<String> seenKeys = new HashSet<>();
+    /** The favorites list as of the last tick that changed something. */
+    private static List<?> lastList;
+    private static boolean loggedSkip;
 
     private static void favoriteMethods() throws ReflectiveOperationException {
         if (favoritesList != null) return;
@@ -584,30 +661,88 @@ public final class EmiBridge implements EmiCompat.Hooks {
 
     /**
      * Every tick: the favorites that are new since the last tick become bookmarks when the bookmark panel is shown
-     * (panelShown), and are removed from EMI's favorites; with the panel hidden they stay EMI's. The first tick after EMI
-     * (re)loaded its favorites only records them, so the loaded ones are never converted. Favorites with a recipe context
-     * (EMI's recipe screen) are left alone. Failures go to {@link EmiCompat}, which turns this off for good.
+     * (panelShown), and are removed from EMI's favorites; with the panel hidden they stay EMI's. While the panel is wanted
+     * but not laid out yet (panelPending) new favorites wait for the next tick. The very first tick only records what EMI
+     * loaded. After an EMI reload the favorites are new objects, so a favorite counts as old when the same stack was there
+     * before; one added in the same tick as the reload still becomes a bookmark. Nothing is done on a tick where the list
+     * is the same objects as on the last one. Favorites with a recipe context (EMI's recipe screen) and favorites whose
+     * stack cannot be read are left alone. Failures go to {@link EmiCompat}, which turns this off for good.
      */
     @Override
-    public void favoritesTick(boolean panelShown) {
+    public void favoritesTick(boolean panelShown, boolean panelPending) {
         try {
             favoriteMethods();
-            List<?> now = (List<?>) favoritesList.get(null);
-            int generation = EmiCompat.generation();
-            boolean record = seenFavorites == null || generation != seenGeneration;
-            seenGeneration = generation;
-            if (!record && panelShown) {
-                for (Object favorite : new ArrayList<>(now)) {
-                    if (seenFavorites.contains(favorite) || favoriteRecipe.invoke(favorite) != null) continue;
-                    convertFavorite(favorite);
+            List<?> now = new ArrayList<>((List<?>) favoritesList.get(null));
+            if (lastList != null && sameObjects(now, lastList)) return;
+            if (lastList != null) {
+                for (Object favorite : now) {
+                    if (seenFavorites.contains(favorite)) continue;
+                    String key = keyOf(favorite);
+                    if (key == null) {
+                        skipped("its stack could not be read");
+                    } else if (seenKeys.contains(key)) {
+                        continue;
+                    } else if (panelPending) {
+                        // the panel has not been laid out yet: look again next tick instead of marking it seen
+                        return;
+                    } else if (!panelShown) {
+                        skipped("the bookmark panel is not shown (hidden, no room, or not a screen that has it)");
+                    } else if (favoriteRecipe.invoke(favorite) != null) {
+                        skipped("it belongs to a recipe (EMI's recipe screen)");
+                    } else {
+                        convertFavorite(favorite);
+                    }
                 }
             }
+            List<?> after = new ArrayList<>((List<?>) favoritesList.get(null));
             Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-            seen.addAll((List<?>) favoritesList.get(null));
+            Set<String> keys = new HashSet<>();
+            for (Object favorite : after) {
+                seen.add(favorite);
+                String key = keyOf(favorite);
+                if (key != null) keys.add(key);
+            }
             seenFavorites = seen;
+            seenKeys = keys;
+            lastList = after;
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException("EMI's favorites could not be read or changed", e);
         }
+    }
+
+    private static boolean sameObjects(List<?> a, List<?> b) {
+        if (a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            if (a.get(i) != b.get(i)) return false;
+        }
+        return true;
+    }
+
+    private static boolean warnedKey;
+
+    /**
+     * What a favorite is: its stack as EMI saves it, plus whether it has a recipe (EMI keeps an item favorite and a recipe
+     * favorite of the same stack apart). The recipe id itself is left out, so a recipe that stops resolving after a reload
+     * only changes the key when the recipe goes missing. Null, with one warning, if unreadable.
+     */
+    private static String keyOf(Object favorite) {
+        try {
+            String stack = String.valueOf(EmiIngredientSerializer.getSerialized((EmiIngredient) favoriteStack.invoke(favorite)));
+            return (favoriteRecipe.invoke(favorite) != null ? "recipe|" : "item|") + stack;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            if (!warnedKey) {
+                warnedKey = true;
+                NeiAddon.LOGGER.warn("Could not read the stack of an EMI favorite; such favorites stay EMI's", e);
+            }
+            return null;
+        }
+    }
+
+    /** The first time a new favorite is left as EMI's: one info line per session, with the reason. */
+    private static void skipped(String reason) {
+        if (loggedSkip) return;
+        loggedSkip = true;
+        NeiAddon.LOGGER.info("A new EMI favorite stays an EMI favorite: {} (this is logged once per session)", reason);
     }
 
     /**
@@ -621,7 +756,10 @@ public final class EmiBridge implements EmiCompat.Hooks {
             .stream()
             .filter(s -> !s.isEmpty())
             .toList();
-        if (stacks.isEmpty()) return;
+        if (stacks.isEmpty()) {
+            skipped("it holds no stack");
+            return;
+        }
         EmiStack first = stacks.get(0);
         ItemStack item;
         long amount = 1;
@@ -631,7 +769,10 @@ public final class EmiBridge implements EmiCompat.Hooks {
         } else {
             item = first.getItemStack();
         }
-        if (item.isEmpty()) return;
+        if (item.isEmpty()) {
+            skipped("its first stack is not an item or a fluid");
+            return;
+        }
         if (!Bookmarks.isBookmarked(item)) Bookmarks.add(item, amount);
         removeFavorite.invoke(null, favorite);
         saveFavorites.invoke(null);
@@ -694,6 +835,22 @@ public final class EmiBridge implements EmiCompat.Hooks {
             .toString();
         return !SKIPPED.contains(category) && !RecipeShape.infoType(category) && !r.getInputs()
             .isEmpty();
+    }
+
+    /** Why {@link #shapeFor} gave no shape (for the log): the check that failed. */
+    static String noShapeReason(EmiRecipe r) {
+        try {
+            String category = r.getCategory()
+                .getId()
+                .toString();
+            if (SKIPPED.contains(category)) return "category " + category + " is skipped";
+            if (RecipeShape.infoType(category)) return "category " + category + " is an information type";
+            if (r.getInputs()
+                .isEmpty()) return "the recipe has no inputs";
+            return "no recipe shape (map() gave none, or reading the recipe failed)";
+        } catch (RuntimeException | LinkageError e) {
+            return "the reason could not be read: " + e;
+        }
     }
 
     /** The recipe as a shape, or null. Each step falls through to the next when it fails or has no inputs. */
@@ -818,16 +975,25 @@ public final class EmiBridge implements EmiCompat.Hooks {
         }
         if (inputs.isEmpty()) return null;
         List<List<RecipeShape.Alt>> outputs = new ArrayList<>();
+        List<Boolean> chanced = new ArrayList<>();
         for (EmiStack s : r.getOutputs()) {
             RecipeShape.Alt alt = altFor(s, s.getAmount());
-            if (alt != null) outputs.add(List.of(alt));
+            if (alt != null) {
+                outputs.add(List.of(alt));
+                chanced.add(s.getChance() < 1f);
+            }
         }
         String identifier = r.getId() == null ? null : r.getId()
             .toString();
         String id = RecipeShape.idFor(r.getCategory()
             .getId()
             .toString(), identifier, inputs, outputs);
-        return RecipeShape.of(id, inputs, outputs);
+        RecipeShape shape = RecipeShape.of(id, inputs, outputs);
+        // every output list above is non-empty, so shape.outputs lines up with chanced
+        for (int i = 0; i < shape.outputs.size() && i < chanced.size(); i++) {
+            shape.outputs.get(i).chanced = chanced.get(i);
+        }
+        return shape;
     }
 
     /** One EMI stack as an alternative; null for an empty item. Fluids are counted in millibuckets. */

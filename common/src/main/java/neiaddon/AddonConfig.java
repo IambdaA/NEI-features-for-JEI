@@ -76,7 +76,7 @@ public final class AddonConfig {
         .define("autocraftingRestoreLayout", false);
 
     public static final ConfigSpec.BooleanValue COLLAPSIBLE_ITEMS = B
-        .comment("NEI's collapsible item groups: families of items (wool colours, spawn eggs, ...) show as one entry in JEI's list; Alt + click opens or closes a group, also during a search. Groups are in config/neiaddon/collapsibleitems.cfg. While closed, all members but the shown one are out of JEI's list - during a search the shown entry is the first item of the group that matches the search; the group shows open only while all of the search's results are its members.")
+        .comment("NEI's collapsible item groups: families of items (wool colours, spawn eggs, ...) show as one entry in JEI's list; Alt + click opens or closes a group, also during a search. Groups are in config/neiaddon/collapsibleitems.cfg. While closed, all members but the shown one are out of JEI's list. During a search the shown entry is the first item of the group that matches the search; the group shows open only while all of the search's results are its members.")
         .define("collapsibleItems", false);
 
     // NEI: subsets visibility and widget position (inventory.subsets / Widget Position)
@@ -89,7 +89,7 @@ public final class AddonConfig {
         .defineInRange("subsetsPosition", 0, 0, 1);
 
     public static final ConfigSpec.BooleanValue HEART_SCROLL_RESULT = B
-        .comment("Mouse wheel over a recipe's heart picks which result to favorite (as NEI does). Off: the heart uses the first result, and Shift+F over a result slot favorites that result.")
+        .comment("Mouse wheel over a recipe's heart picks which result to favorite. Off: the heart uses the first result, and Shift+F over a result slot favorites that result.")
         .define("heartScrollResult", true);
 
     public static final ConfigSpec.BooleanValue FLUID_COMPACT = B
@@ -169,6 +169,9 @@ public final class AddonConfig {
     public static final ConfigSpec.IntValue CHEAT_MODE = B
         .comment("Utility buttons above the bookmark panel (NEI cheat mode): 0 recipe mode (none), 1 utility mode (the ones picked below), 2 cheat mode (all, and a click on an item gives it).")
         .defineInRange("cheatMode", 0, 0, 2);
+    public static final ConfigSpec.IntValue GIVE_MAX_STACKS = B
+        .comment("Give: the most stacks of one item a single give hands out. A safety ceiling against a runaway amount sending millions of packets.")
+        .defineInRange("giveMaxStacks", 1000, 1, 100000);
     public static final ConfigSpec.BooleanValue UTIL_TIME = B
         .comment("Utility mode: the four time of day buttons.")
         .define("utilityTime", true);

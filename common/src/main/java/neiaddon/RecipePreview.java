@@ -120,6 +120,8 @@ public final class RecipePreview {
         Hover hover = hovered(event.getMouseX(), event.getMouseY());
         ItemStack stack = hover.stack();
         if (stack.isEmpty()) return;
+        // EMI's tooltip shows under the preview otherwise; the preview waits until EMI's tooltip is gone
+        if (EmiCompat.emiTooltipAt(event.getMouseX(), event.getMouseY())) return;
         String recipeId = hover.recipeId() != null ? hover.recipeId() : Favorites.recipeFor(RecipeData.idOf(stack), stack);
         if (recipeId == null) return;
         IRecipeLayoutDrawable<?> picture = picture(recipeId, stack);
@@ -140,7 +142,7 @@ public final class RecipePreview {
         } else {
             List<Component> lines = new ArrayList<>();
             if (lastStack.getItem() == stack.getItem() && !lastLines.isEmpty()) lines.addAll(lastLines);
-            else lines.add(stack.getHoverName());
+            else lines.add(FluidStacks.name(stack));
             // JEI adds the name of the mod below the item's own lines
             HotkeyTips.addModName(lines, stack);
             for (Component line : lines) tipW = Math.max(tipW, font.width(line));

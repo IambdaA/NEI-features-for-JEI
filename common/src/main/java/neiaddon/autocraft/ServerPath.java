@@ -35,10 +35,15 @@ public final class ServerPath {
 
     /**
      * The chat line for a run that cannot go on by clicks because a crafting upgrade refills its grid from the
-     * storage. The start's refusal and every fallback to clicks use it, so it names no particular cause.
+     * storage and its refill cannot be turned off (the setter is missing, or it never reads off). The start's refusal
+     * and the fallbacks use it, so it names no particular cause.
      */
     static final String REFILL_CHAT = "§6[NEI Features] §eAutocrafting can't go on by clicks while the crafting "
         + "upgrade refills its grid from the storage. Turn off the upgrade's refill option to craft.";
+
+    /** The chat line when a run ends with the crafting upgrade's refill still off and the menu gone (see Runner.restoreRefill). */
+    static final String REFILL_LEFT_CHAT = "§6[NEI Features] §eSophisticated: grid refill was left off, turn it back on in "
+        + "the crafting upgrade.";
 
     private static boolean chainWarned;
 
@@ -192,16 +197,23 @@ public final class ServerPath {
     }
 
     /**
-     * Goes on by clicks after the server could not craft. One sync comes first: the click path fills from this side's
-     * view, so the server's screen is fetched before the next fill. Clicks cannot count the crafts of an upgrade that
-     * refills its grid from the storage, so there the run ends after that sync instead, with REFILL_CHAT (the cleanup
-     * puts the grid back).
+     * Goes on by clicks after the server could not craft. Clicks cannot count the crafts of an upgrade that refills its
+     * grid from the storage, so its refill is turned off first, then the run waits for it to read off (REFILL_WAIT),
+     * then the screen is synced (SYNC, which sends a click, so it must come after the wait), then the fills go on. The
+     * click path fills from this side's view, which is why the sync comes before the next fill. Only when the refill
+     * cannot be turned off does the run end after a sync, with REFILL_CHAT (the cleanup puts the grid back).
      */
     static void clicksAfterServer(Minecraft mc) {
         serverCraft = false;
         awaiting = false;
         waited = 0;
         if (CraftSlots.refillsGrid(menu)) {
+            if (Runner.turnRefillOff(CraftSlots.craftingUpgrade(menu))) {
+                NeiAddon.LOGGER.info("Autocrafting: the crafting upgrade's refill is turned off, the clicks go on after the wait");
+                resumeAfterSync = Phase.NEXT;
+                phase = Phase.REFILL_WAIT;
+                return;
+            }
             NeiAddon.LOGGER.info("Autocrafting: clicks cannot count the crafts of a refilling upgrade, stopping");
             if (mc.player != null) {
                 mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(REFILL_CHAT));
