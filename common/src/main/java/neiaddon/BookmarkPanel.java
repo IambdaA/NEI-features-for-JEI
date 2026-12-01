@@ -113,6 +113,7 @@ public final class BookmarkPanel {
     private static int dragStartRow, dragEndRow;
     private static boolean dragMoved;
     private static int dragButton;
+    private static double dragPressX, dragPressY;
     // item reorder drag (reorderRecipe: the recipe the dragged slot stands for, null for a plain item)
     private static Bookmarks.Entry reorder;
     private static String reorderRecipe;
@@ -126,6 +127,8 @@ public final class BookmarkPanel {
     private static boolean draggingOut;
     /** How far (in GUI pixels) the mouse moves with the button down before a press on a bookmark is a drag. */
     private static final int DRAG_START = 4;
+    /** Pixels the mouse moves inside one strip row before it counts as a drag that makes a group. */
+    private static final int ONE_ROW_DRAG = 6;
 
     private BookmarkPanel() {}
 
@@ -1215,7 +1218,8 @@ public final class BookmarkPanel {
         if (again) {
             // Shift + Ctrl + C: what the inventory already holds is crafted again on top
             for (ChainItem item : m.recipeResults) {
-                if (item.emptyFactor() || !m.outputRecipes.containsKey(item.recipeId)) continue;
+                // a chanced result may not drop, so it never raises the runs of its recipe
+                if (item.emptyFactor() || item.chanced || !m.outputRecipes.containsKey(item.recipeId)) continue;
                 long amount = have.getOrDefault(item.item, 0L);
                 if (amount < item.amount()) continue;
                 long itemAmount = item.amount(m.outputRecipes.get(item.recipeId));
@@ -1638,6 +1642,8 @@ public final class BookmarkPanel {
                 dragMode = button == 0 ? 1 : 2;
                 dragButton = button;
                 dragMoved = false;
+                dragPressX = mx;
+                dragPressY = my;
                 dragStartRow = dragEndRow = sr;
             }
             return;
@@ -1748,7 +1754,13 @@ public final class BookmarkPanel {
         if (!applies(event.getScreen()) || !active) return;
         if (dragMode != 0) {
             int row = clampRow(event.getMouseY());
-            if (row != dragStartRow) dragMoved = true;
+            // a drag inside one row makes a group from an ungrouped row (two bookmarks side by side are one row, issue #54);
+            // a click on a group's row, and any right click, keeps its meaning however much the hand moves
+            double dx = event.getMouseX() - dragPressX;
+            double dy = event.getMouseY() - dragPressY;
+            boolean oneRow = dragMode == 1 && rowGroup.getOrDefault(dragStartRow, Bookmarks.NO_GROUP) == Bookmarks.NO_GROUP
+                && dx * dx + dy * dy > ONE_ROW_DRAG * ONE_ROW_DRAG;
+            if (row != dragStartRow || oneRow) dragMoved = true;
             if (dragMoved) dragEndRow = row;
             event.setCanceled(true);
         } else if (reorder != null || moveGroup >= 0) {

@@ -30,6 +30,21 @@ loom {
     accessWidenerPath = file('src/main/resources/neiaddon.accesswidener')
 }
 
+// Test driver (src/smoketest + ../common/src/smoketest): its own jar for test copies of Prism instances, never part of the
+// published mod. Minecraft 26.x is not obfuscated: no remapping, the plain jar is the one to use: ./gradlew :fabric:smoketestJar
+sourceSets {
+    smoketest {
+        java.srcDir '../common/src/smoketest/java' // the loader-neutral driver (SmokeCore)
+        resources.srcDir '../common/src/smoketest/resources' // its mixin config (neiaddon_smoketest.mixins.json)
+        compileClasspath += main.compileClasspath
+        runtimeClasspath += main.runtimeClasspath
+    }
+}
+tasks.register('smoketestJar', Jar) {
+    from sourceSets.smoketest.output
+    archiveBaseName = "${mod_id}-smoketest-fabric-${jar_mc_label}"
+}
+
 dependencies {
     // Minecraft 26.x is not obfuscated: no mappings, and mods are plain dependencies (no "mod" configurations)
     minecraft "com.mojang:minecraft:${minecraft_version}"

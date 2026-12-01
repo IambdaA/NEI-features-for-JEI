@@ -139,7 +139,7 @@ public final class RecipePreview {
         } else {
             List<Component> lines = new ArrayList<>();
             if (lastStack.getItem() == stack.getItem() && !lastLines.isEmpty()) lines.addAll(lastLines);
-            else lines.add(stack.getHoverName());
+            else lines.add(FluidStacks.name(stack));
             // JEI adds the name of the mod below the item's own lines
             HotkeyTips.addModName(lines, stack);
             for (Component line : lines) tipW = Math.max(tipW, font.width(line));

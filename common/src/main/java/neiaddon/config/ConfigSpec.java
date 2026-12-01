@@ -22,9 +22,16 @@ public final class ConfigSpec {
 
     private static final String FILE = "neiaddon-client.toml";
 
+    /** How often {@link #reloadIfChanged} looks at the file. */
+    private static final long CHECK_NANOS = 1_000_000_000L;
+
     private final List<ConfigValue<?>> values;
     private final String fileName;
     private boolean loaded;
+    /** The file's last-modified time (ms) at the last read, {@code Long.MIN_VALUE} when unknown. */
+    private long stamp = Long.MIN_VALUE;
+    /** {@link System#nanoTime} of the last check of the file. */
+    private long lastCheck;
 
     private ConfigSpec(List<ConfigValue<?>> values, String fileName) {
         this.values = values;
@@ -157,11 +164,42 @@ public final class ConfigSpec {
     synchronized void ensureLoaded() {
         if (loaded) return;
         loaded = true;
+        lastCheck = System.nanoTime();
         Path file = file();
         if (!Files.isRegularFile(file)) {
             save();
+            stamp = lastModified(file);
             return;
         }
+        readFile(file);
+    }
+
+    /**
+     * Re-reads the file when it changed since the last read. The file is looked at most once a second, so this is
+     * cheap to call on every request. A new file that doesn't parse keeps the old values (see {@link #readFile}).
+     */
+    public synchronized void reloadIfChanged() {
+        ensureLoaded();
+        long now = System.nanoTime();
+        if (now - lastCheck < CHECK_NANOS) return;
+        lastCheck = now;
+        Path file = file();
+        long mtime = lastModified(file);
+        if (mtime == Long.MIN_VALUE || mtime == stamp) return;
+        readFile(file);
+    }
+
+    private static long lastModified(Path file) {
+        try {
+            return Files.getLastModifiedTime(file).toMillis();
+        } catch (IOException e) {
+            return Long.MIN_VALUE;
+        }
+    }
+
+    /** Reads the file into the values. A value that doesn't parse keeps its current value. */
+    private void readFile(Path file) {
+        stamp = lastModified(file);
         Map<String, String> read = new HashMap<>();
         try {
             for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
@@ -171,16 +209,20 @@ public final class ConfigSpec {
                 read.put(t.substring(0, eq).trim(), t.substring(eq + 1).trim());
             }
         } catch (IOException e) {
-            NeiAddon.LOGGER.warn("Could not read {}; using the defaults", file, e);
+            NeiAddon.LOGGER.warn("Could not read {}; keeping the current values", file, e);
             return;
         }
         for (ConfigValue<?> v : values) {
             String text = read.get(v.key);
-            if (text == null) continue;
+            if (text == null) {
+                // a removed line goes back to its default, as on a fresh start
+                v.value = cast(v.def);
+                continue;
+            }
             try {
                 v.value = cast(v.parse(text));
             } catch (RuntimeException e) {
-                NeiAddon.LOGGER.warn("Setting {} = {} is not valid; using {}", v.key, text, v.def);
+                NeiAddon.LOGGER.warn("Setting {} = {} is not valid; keeping {}", v.key, text, v.value);
             }
         }
     }

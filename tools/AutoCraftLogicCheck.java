@@ -285,7 +285,39 @@ public class AutoCraftLogicCheck {
         eq("squareSide for a bridged 3x3 recipe", 3, GridMath.squareSide(rotor.length));
     }
 
+    /** One item's second pass: (asked, made, storageStart, storageNow, playerStart, playerAtGiveBack, storageAtGiveBack, movedBack). */
+    static long re(boolean asked, boolean made, long ss, long sn, long ps, long pg, long sg, long moved) {
+        return GridMath.reclaimAmount(asked, made, ss, sn, ps, pg, sg, moved);
+    }
+
+    /** The give-back's second pass: the player's part of the grid's items goes back, whatever the storage gave too. */
+    static void reclaim() {
+        // chest 4, player 5; 6 consumed from the player first, the player's last item is gone; the chest holds 3
+        eq("counter-example: chest stock stays", 0, re(false, false, 4, 3, 5, 0, 3, 0));
+        // player 5 + chest 10, the craft used 4 (from the player), the player's 1 went into the chest: 1 back
+        eq("player 5 + chest 10, uses 4", 1, re(false, false, 10, 11, 5, 0, 11, 0));
+        // same, uses 9: 5 from the player, 4 from the chest; nothing of the player's is left
+        eq("player 5 + chest 10, uses 9", 0, re(false, false, 10, 6, 5, 0, 6, 0));
+        // player only, the cleanup sent all 5 into the chest
+        eq("player only", 5, re(false, false, 0, 5, 5, 0, 5, 0));
+        // chest only, the player has none
+        eq("chest only", 0, re(false, false, 10, 7, 0, 0, 7, 0));
+        // the player's 3 planks consumed, the chain left 4 crafted planks in the chest
+        eq("crafted leftovers", 0, re(false, true, 0, 4, 3, 0, 4, 0));
+        // nothing consumed, all 5 of the player's in the chest; 2 already back
+        eq("already moved back", 3, re(false, false, 10, 13, 5, 0, 15, 2));
+        eq("all moved back", 0, re(false, false, 10, 10, 5, 0, 15, 5));
+        // never more than the storage holds
+        eq("storage holds less", 2, re(false, false, 10, 2, 5, 0, 15, 0));
+        // asked-for items: all the storage gained, a negative net is 0
+        eq("asked-for", 7, re(true, false, 3, 10, 5, 0, 6, 0));
+        eq("asked-for, net negative", 0, re(true, false, 10, 6, 5, 0, 6, 0));
+        // an item the player never had
+        eq("player never had it", 0, re(false, false, 0, 4, 0, 0, 4, 0));
+    }
+
     public static void main(String[] args) {
+        reclaim();
         indexTable();
         sizes();
         counts();

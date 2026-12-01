@@ -72,6 +72,53 @@ public class NeiAddonJeiPlugin implements IModPlugin {
         Calculator.onRuntime(null);
     }
 
+    /** How long our areas must stay the same before JEI is told about a change, and the longest a change is held back. */
+    private static final long SETTLE_NS = 400_000_000L, MAX_HOLD_NS = 1_500_000_000L;
+    private static List<Rect2i> reported = List.of(), candidate = List.of();
+    private static long candidateSince, changingSince;
+    private static Object lastScreen;
+
+    /**
+     * Our areas follow JEI's item list, and JEI moves that list when its toast area (an advancement or recipe toast) joins
+     * the same set. Reporting the new areas at once makes JEI lay out again, which moves the list, which moves our areas:
+     * the item list shook until the toast went away. So a changed set is passed on only after it has stayed the same for a
+     * moment; while the areas keep changing, JEI keeps getting the last settled ones and its layout stays put. A change is
+     * held back for 1.5 seconds at most, so a bar that stays out of step cannot stay unreserved for long. A bar or panel
+     * appearing or disappearing (the number of areas changes), and a new screen, are passed on at once. Runs on the render thread only (JEI asks for the
+     * areas while it lays out or draws).
+     */
+    private static List<Rect2i> settled(List<Rect2i> now) {
+        long t = System.nanoTime();
+        Object screen = McCompat.screen();
+        boolean fresh = screen != lastScreen;
+        lastScreen = screen;
+        if (fresh || now.size() != reported.size()) {
+            reported = candidate = now;
+            candidateSince = changingSince = t;
+            return reported;
+        }
+        if (!sameAreas(now, candidate)) {
+            candidate = now;
+            candidateSince = t;
+        }
+        if (sameAreas(candidate, reported)) {
+            changingSince = t;
+        } else if (t - candidateSince >= SETTLE_NS || t - changingSince >= MAX_HOLD_NS) {
+            reported = candidate;
+            changingSince = t;
+        }
+        return reported;
+    }
+
+    private static boolean sameAreas(List<Rect2i> a, List<Rect2i> b) {
+        if (a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            Rect2i x = a.get(i), y = b.get(i);
+            if (x.getX() != y.getX() || x.getY() != y.getY() || x.getWidth() != y.getWidth() || x.getHeight() != y.getHeight()) return false;
+        }
+        return true;
+    }
+
     @Override
     @SuppressWarnings({ "unchecked", "rawtypes" })
     public void registerGuiHandlers(IGuiHandlerRegistration registration) {
@@ -85,7 +132,7 @@ public class NeiAddonJeiPlugin implements IModPlugin {
                 List<Rect2i> areas = new ArrayList<>(BookmarkPanel.extraAreas());
                 areas.addAll(QuantityField.extraAreas());
                 areas.addAll(CraftablesPanel.extraAreas());
-                return areas;
+                return settled(areas);
             }
         });
         // drag items from JEI's list onto a group (or anywhere on the panel = the active group)

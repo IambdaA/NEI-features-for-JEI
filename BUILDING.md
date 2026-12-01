@@ -29,7 +29,7 @@ If Loom says it needs another Gradle, run `./gradlew wrapper --gradle-version <t
   - `Shift+A` while the mouse is over a heart: saves the recipe tree (the recipe, the favorite recipe of each ingredient, and so on, depth 9, nothing is searched automatically) as ONE new bookmark group in todo-list view with the crafting chain on. `T` (or `Shift+T`) over a heart builds the same tree from the current favorites (`RecipeTree.saveOrReplace`) and opens the crafting tree for that group: a crafting-chain group of the active page whose top recipe (its first recipe row, `Bookmarks.treeGroupOf`) is this recipe is refreshed in place (`Bookmarks.replaceGroup`: same id and index, todo/chain flags kept, the top recipe keeps its run count, the other recipes run once, collapsed recipes of the group are normalized away), otherwise a new group is added. `Shift+A` over a recipe: bookmarks / un-bookmarks just that recipe (only the hovered result) in the ungrouped items.
   - While a crafting tree waits for a recipe (`TreeRecipes.waiting()`: set by `TreeRecipes.lookup` around the tree's item lookup, cleared by `stopWaiting`, `onOpening` on any other screen, or `addToTree`), the heart's `onPress` calls `RecipeHearts.Controller.press`, which calls `pickForTree` instead of toggling. The favorite is `TreeRecipes.waitingItemId()` (the item the lookup was for, `waitingItem`, set by `TreeRecipes.lookup` from `CraftingTreeScreen.lookup` for recipes lookups; else the node's `shown().item` from `ui.replaceRecipeNode` through `CraftingTreeScreen.replacedItemId`; else null) when the recipe's results contain it, else the heart's selected result. `Favorites.set(item, shape.id)` replaces that item's favorite (the click never turns one off); then `TreeRecipes.addToTree` runs `CraftingTreeScreen.addRecipe`, which replaces the node's recipe and returns to the tree. A failure in the pick logs one warning and the click is still used. `endWait` clears the wait and its item; a tree opening outside a lookup, `stopWaiting` (from `addRecipe`) and `onOpening` end the wait. The heart's first tooltip line becomes `neiaddon.recipe.tree_pick` while a tree waits. The heart's JEI button is the only pick button (the "+" button and its `Controller` are gone).
   - Todo-list view: one recipe per row (result first, then its ingredients; ingredients that do not fit continue from the second column of the next row). In a crafting-chain group the amounts are calculated by the ported NEI chain maths (how often every sub-recipe has to run so the top recipe gets everything it needs; your own plain items are spent first); the first result of an output recipe has a small `xN` marker (N = its multiplier). Normal view of a chain group shows only results and plain items. `Ctrl+wheel` on a recipe item changes how often the whole recipe runs (`Ctrl+Alt` = stack size steps), `Ctrl+wheel` on the group strip scales the whole group, `A` over a recipe item removes it (a recipe's only result removes the whole recipe), `Shift+A` removes the whole recipe, RMB on the strip toggles the crafting chain. Hovering the strip of a chain group lists the raw materials it still needs.
-  - Recipe ids: JEI's recipe identifier (`recipeTypeUid|registry id`), or for recipes without one a hash of the category and slots (`recipeTypeUid#hash`). Bookmark file lines: `item <id> <amount> <group> <type 0/1/2> <recipeId|-> <factor> <option ids> [j]` (`j`: a plain item from JEI's recipe bookmark button, since 1.3.0; older versions ignore the column), group flags in `meta` lines. Lines of uninstalled items are kept untouched and shown as nothing.
+  - Recipe ids: JEI's recipe identifier (`recipeTypeUid|registry id`), or for recipes without one a hash of the category and slots (`recipeTypeUid#hash`). Bookmark file lines: `item <id> <amount> <group> <type 0/1/2> <recipeId|-> <factor> <option ids> [j] [p] [c=<components>]` (`j`: a plain item from JEI's recipe bookmark button, since 1.3.0; `c=`: a plain item's data components as URL-safe Base64 (no padding) of the SNBT of its `DataComponentPatch` (encoded with the level's registry access), not yet verified in game; a column that cannot be decoded at load time (no world joined yet, or bad text) is kept on the entry and written back unchanged, and the item shows plain; `n=` columns from 1.20.1 files are ignored; older versions ignore the columns, and the columns after the options are read by their text, so their order does not matter), group flags in `meta` lines. Lines of uninstalled items are kept untouched and shown as nothing.
   - Storage you open (any `AbstractContainerScreen` while the bookmark panel is shown, `highlightChainItems` on by default, Settings > Bookmarks Panel > Highlight Chain Items) tints, in translucent orange, the slots of its non-player containers holding an item the page's crafting trees still need: only groups with `chain` and `crafting` both on (crafting mode, `GroupMeta.crafting`) count. `ChainHighlight` runs `ChainPull.plan` per such group with the player's inventory counted (the maths of Shift + V, without V's limits: it also tints on screens V does not pull from and with a full inventory), so carried items are not tinted and a fresh `Bookmarks.pullMath` is used each time. Result slots and crafting grids (`CraftingContainer`) are skipped, and the creative inventory is left out (its grid holds the open tab's items). It recomputes at most every 10 client ticks or 500 ms, and at once when the screen or the page changes; the tinted slots are found then, so a frame only fills them. Not checked: AE2 / RS terminals (their item lists are not menu slots, so probably nothing is tinted there). The tint is drawn in `ScreenEvent.Render.Foreground` (LOWEST priority, so the panel has laid itself out) in a new stratum: after the slot items, before the carried item and the tooltip, which the game draws in later strata (at `Render.Post` both are already drawn and a tint would cover them). A failure logs one warning and tints nothing. Not verified in game.
   - Keys and text boxes: `CalcKeys.typing()` also counts any focused `EditBox` of the open screen (its widgets, and its `EditBox` fields found once per class: AE2's search, the creative search). `CalcKeys.onKey`, `BookmarkPanel.onKeyPressed`, `Ae2Search.onKey` and `ItemZoom` then do nothing, so the key types.
   - Heart tooltips list their keys through `HotkeyTips.hotkeyLines` ("Hold ALT for hotkeys", the list under Alt; T, Shift+A, the result keys).
@@ -74,6 +74,11 @@ If Loom says it needs another Gradle, run `./gradlew wrapper --gradle-version <t
   menu closes on any screen change (#37), a click outside, Esc or 10 idle ticks. "Subsets" off shows everything again
   and keeps the file. Not ported: NEI's `%` subset search (JEI owns `%`), Presets, Untranslated, Favorites.Generated
   (a recipe search per item).
+- Item list page kept (1.4.0): `ListHiding.quietSearch()` sets JEI's search to `NO_MATCH` while many entries change at once, which sent JEI 15.59+ to page 1
+  (`IngredientListOverlay.onFilterTextChanged` resets when the text goes from non-empty to empty). It now notes the overlay's page anchor
+  (`getPageAnchorElement()`) and page number (`getPageDelegate().getPageNumber()`) first, and once the player's text is back restores the anchor
+  (`setPageAnchorElement` + `updateLayoutKeepingPageAnchorVisible`), else steps `nextPage()` up to the page and stops at the last one (JEI 15.20 and 19.25
+  have no anchor, so they use the page steps). All by reflection on the overlay's `contents` field; on a failure one log warning and no restore. Not tested in game on 26.2.
 - **Collapsible item groups** (NEI's; `collapsibleItems`, Settings > Inventory, off by default): families of items show as one
   entry in JEI's item list, marked with a green "+" (an open group's shown entry has an orange "-"); the marker and
   tooltip show the group's open/closed state and sit on the entry that represents the group, Alt + click toggles that
@@ -103,7 +108,7 @@ If Loom says it needs another Gradle, run `./gradlew wrapper --gradle-version <t
   of: the red ingredients of its Shift tooltip (the amounts plain Shift+C needs), so autocrafting can run. A tool short of
   durability is given as enough new tools to cover it. Uses the same giving as cheat-mode clicks (JEI's give, so the
   server decides; creative puts the items straight into the inventory), always into the inventory whatever JEI's give
-  mode says; fluids are skipped. Since 1.3.5 it is not capped at 36 stacks: the whole plan is given, up to a safety ceiling of 1000 stacks per item (`JeiGive.MAX_GIVE_STACKS`), one packet per stack as before; in creative mode what doesn't fit is dropped at the player's feet (`giveCreative`, `handleCreativeModeItemDrop`).
+  mode says; fluids are skipped. Since 1.3.5 it is not capped at 36 stacks: the whole plan is given, up to a safety ceiling of stacks per item (`JeiGive.ceiling`; config `giveMaxStacks`, default 1000, since 1.4.0), one packet per stack as before; in creative mode what doesn't fit is dropped at the player's feet (`giveCreative`, `handleCreativeModeItemDrop`).
 - **NTM - Continuum fluids** (1.3.1): NTM shows each of its fluids in JEI's item list as a droplet item (`hbm:fluid_icon`);
   its builds before 26.2 also register the fluids with the game, so JEI listed each one a second time as a plain fluid.
   When the droplets are in the list, the plain `hbm` fluids are taken out of it once JEI has loaded (`NtmFluids`), so each
@@ -161,7 +166,7 @@ If Loom says it needs another Gradle, run `./gradlew wrapper --gradle-version <t
 - **Apothic Attributes**: the bookmark panel keeps clear of its attributes panel on the inventory screen while it is open.
 
 ## Known limits
-Only the item id is saved for bookmarks (enchantments/potion types are lost on restart). The panel needs room for at least one 18px column left of the GUI; on narrow windows it hides. The creative inventory is no longer excluded. Collapsed groups show the non-ingredient items that fit on one row (as NEI). Not implemented from NEI: drop chances / fluids in the chain maths (container items are in), the Shift/Ctrl amount display modes of bookmark slots. Dragging only works on container screens, not JEI's recipe screen. The recipe tree uses the item that has a favorite recipe, else the first.
+A plain item's data components are saved for bookmarks (the `c=` column above), so its enchantments or potion type survive a restart; the recipe entries of a chain (results and ingredients) still keep only their id. The panel needs room for at least one 18px column left of the GUI; on narrow windows it hides. The creative inventory is no longer excluded. Collapsed groups show the non-ingredient items that fit on one row (as NEI). Not implemented from NEI: the Shift/Ctrl amount display modes of bookmark slots. Dragging only works on container screens, not JEI's recipe screen. The recipe tree uses the item that has a favorite recipe, else the first.
 
 ## License
 Author: Iambda. Source: https://github.com/IambdaA/NEI-features-for-JEI
@@ -225,8 +230,12 @@ that looks like it; the grid is found from a crafting container, the screen's ow
 without a grid it crafts one set at a time). Sophisticated Storage's crafting upgrade keeps its grid and
 result slot outside the menu's slot list (clicks still reach them by index): `CraftSlots.upgradeSlots` reads them from
 the menu's open crafting upgrade (`getUpgradeContainers()`, else the first one, as its JEI transfer picks), and
-autocrafting refuses to start, with a chat line, while that upgrade refills its grid from the storage
-(`shouldRefillCraftingGrid()`), since it would keep crafting from the storage. Leftovers (`GIVE_BACK`, after the
+autocrafting by clicks turns that upgrade's refill off for the run and back on at its end: `CraftSlots.setRefillsGrid` calls Sophisticated's own
+`setRefillCraftingGrid(false)` (the setter of its checkbox, which also syncs to the server) and the run starts once
+`shouldRefillCraftingGrid()` reads false, since an upgrade that keeps refilling the grid would keep crafting from the storage and the clicks
+could not count the crafts. `Runner.stop()` puts the refill back, whichever way the run ends; when the menu is already gone, a chat line says the
+refill was left off. When the class or a method is missing, the toggle never reads off or anything throws, autocrafting refuses to start with a
+chat line as before. The server path crafts there as before. Not tested in game on 26.2. Leftovers (`GIVE_BACK`, after the
 cleanup): once the first sync is done, the counts of the table's own storage (slots not on the player's inventory, not
 the grid or the result) and of the player's main inventory are noted; at the end, per item, what the storage gave up
 (but no more than the player gained) is moved back with checked clicks, into the slots it came from, else a slot of
@@ -250,13 +259,19 @@ answer resends the request, and no answer within 200 ticks, or one that does not
 are typed payloads (`CustomPacketPayload` with a `StreamCodec`; ids `neiaddon:craft_request`, `craft_result`,
 `craft_chain_request` and `craft_chain_result`) registered by `NeiAddonNeoForge` (NeoForge) and `NeiAddonFabric` / `NeiAddonFabricClient` (Fabric); a server without them is detected as missing and the client
 crafts by clicks. The server crafts at: the vanilla table and the inventory's 2x2 grid (the vanilla take); Tinkers' Crafting Station
-(found by class name, only with exactly its nine grid slots, result slot and the player's 36, so a side chest means clicks); AE2
+(found by class name, with its nine grid slots and result slot; the player's 36 slots are found by their container, and any other slot after the result is a side inventory used as storage; a menu without exactly 36 player slots means clicks); AE2
 crafting terminals (`Ae2CraftServer`, by reflection: `CraftingTermMenu` and subclasses, wireless ones and AE2WTLib's too; AE2's own
 fill packet and `CraftingTermSlot` click; AE2WTLib is not tested); Sophisticated Storage's crafting upgrade (`StorageContainerMenuBase`
 with exactly one `CraftingUpgradeContainer`, also for backpacks, and also while the upgrade refills its grid; with the refill on, a
-server give-up stops the run with a chat line, since clicks cannot count its crafts); and Ars Nouveau's crafting lectern
+server give-up goes on by clicks with the refill turned off for the run and back on at its end); and Ars Nouveau's crafting lectern
 (`CraftingTerminalMenu` and `CraftingLecternTile`; the expanded view means clicks; the grid goes to the player before each lectern
 fill). Every other menu, and an `UNSUPPORTED_MENU` or `ERROR` answer, means clicks as before.
+Tinkers' Crafting Station with a side inventory (1.4.0; the 1.20.1 tree's BUILDING.md has the long notes; not tested in game on 26.x):
+the player's 36 slots are the menu's slots whose container is the player's inventory, so they need not come right after the result. A
+single chest beside the station makes the menu 73 slots: grid 0-8, result 9, the chest 10-36, the player 37-72. Every other slot after
+the result is storage, as Sophisticated's is: the fill takes ingredients from it after the player's inventory, the grid's leftovers go
+back into it, and the result is counted in the player's inventory and the chest together. A menu without exactly 36 player slots makes
+the station `UNSUPPORTED_MENU`, and the client clicks. The layout was seen in one 1.20.1 run only.
 26.x differences: the server crafts only `ShapedRecipe` and `ShapelessRecipe` (and mods' subclasses of them; `CraftServer` lays a recipe out itself, shaped at the top-left of the grid, with an empty cell as null and a shaped recipe's cells optional); map cloning, dyeing and other special recipes go by clicks. On a dedicated server the client has no recipe manager, so `Visits` reads the recipe from the crafting recipes JEI holds (read once per JEI reload; the integrated server's manager is used in single player), and when JEI has none by that id autocrafting goes by clicks. The AE2 names are those of 1.21.1 (`energySource`, `getGridNode()`, `appeng.core.network.serverbound.FillCraftingGridFromRecipePacket`), but the packet's constructor takes a `ResourceKey` of `Registries.RECIPE` instead of an id. The Ars lectern calls take the player, as on 1.21.1. In game on 2026-11-25 (NeoForge and Fabric, 26.1.2 and 26.2): the chain at a crafting table in one request, Autocrafting Speed 2, a recipe that gives buckets back, the server file written. Not tested in game: the AE2, Sophisticated, Ars and Tinkers paths (no 26.x jars of Sophisticated, Ars and Tinkers, so their names are those of 1.21.1 and unchecked), and a dedicated server.
 
 Autocrafting Speed (1.3.5, `autocraft/Speed`; setting `autocraftingCraftsPerTick` in `neiaddon-client.toml`, Settings >
@@ -273,8 +288,10 @@ drops the chain plan (one recipe per request), and an AE2 stack craft needs `Spe
 Server time limit (1.3.5, `ServerConfig`): `config/neiaddon-server.toml`, key `autocraftMillisPerTick` (0 to 1000, default 0 =
 no limit), the most server time one player's autocrafting request may use per tick. `ConfigSpec.Builder.build(String)`
 builds a spec for another file; `build()` is still the client file. `ServerConfig` is common code that a dedicated
-server loads (no client classes), and it reads its file once, on the first craft request (`limitNanos`; a failed read
-counts as no limit and logs one warning), so a change needs a server restart. `CraftServer.craftSteps` checks the time
+server loads (no client classes), and it reads its file on the first craft request and again when the file's last-modified
+time changes (`limitNanos` calls `ConfigSpec.reloadIfChanged`, which checks the file at most once a second; a setting
+that doesn't parse keeps its old value and logs a warning, a removed setting goes back to its default, and a file that
+can't be read keeps every value). `CraftServer.craftSteps` checks the time
 before each step: when the limit is used up and at least one step has run it stops and answers only the steps it ran, and
 the client sends the rest in its next request. A step is up to 64 crafts of one recipe, so a request can go over a small
 limit by one step. No packet field was added, so an older client on a limited server crafts by clicks.
@@ -385,8 +402,20 @@ picking a recipe in JEI's recipe screen).
   when the counts differ: a rebuild that keeps the camera, then the search matches are found again. Not verified in game.
 - Stats panel: ingredients, crafting, results, handlers; click a slot to highlight it in the tree (Shift = previous,
   RMB clears).
+- A node's pick (middle click chooser or Shift + wheel) changes that node's entry only (`Bookmarks.setOptionForNode` /
+  `cycleOptionForNode`, user's call 2026-12-01); the replaced item is noted, and its sub-recipe stays while another node
+  still takes it (`staleSubRecipes`' taken-back test). ModelCheck: "node pick, one node only". Tested in game 2026-12-01 on
+  1.20.1 only; not tested in game on 26.2.
+- Middle click on an ingredient or craft slot of the stats panel: `IngredientDirectory.openSelectForItem` lists the options of the tree's slots that take the item (union); a pick goes to `Bookmarks.setOptionForItem` (every slot taking it, one save) and `CraftingTreeScreen.itemPickApplied` rebuilds the tree. Ctrl sets the default per option set. Tested in game 2026-12-01 on 1.20.1 only; not tested in game on 26.2.
 - Search box: words must be in the item's name or id, `@mod`, `$tag`. NEI's search language is NOT ported.
-- Not ported: drop chances, fluids. Container items (a bucket left behind, a tool that comes back worn) are in the chain maths and tree: a tool node shows its amount as `~n` in orange, and what is left behind is listed under Remainders in the stats panel. GregTech tool stats are not read.
+- Not ported: fluids. Container items (a bucket left behind, a tool that comes back worn) are in the chain maths and tree: a tool node shows its amount as `~n` in orange, and what is left behind is listed under Remainders in the stats panel. GregTech tool stats are not read.
+- Chanced outputs (1.4.0): a result that drops only with a chance below 100% is its own `chanced` part (`RecipeShape` slot and alt flag, `RecipeData.Part.chanced`;
+  never merged with a guaranteed result of the same item) and no producer in `ChainMath`: `resultsByRecipe`, the multiplier maths, byproducts and
+  leftovers skip it, and an item whose only result is chanced counts as missing there. It is detected from `IRecipeSlotDrawable.getTooltip()` lines whose translation key is one of Create's, Farmer's Delight's, GregTech's or CoFH's chance keys, or any key containing
+`chance` (not ending `_nc`, not `occultism.jei.miner.chance`) whose first number is below 100.
+  Mekanism's sawmill, Immersive Engineering's crusher and arc furnace and Ars Nouveau's crush draw their chance themselves and stay counted. Bookmark files
+  mark the result with a `c` column (written last, only when set; older files load as not chanced). The tree's recipe tooltip (Shift) adds
+  `neiaddon.tree.items.chanced` ("Chance, not counted"). Not tested in game on 26.2.
 - Not checked in game: only compiled against stand-in classes and run through the maths checks. Risks: item and texture
   drawing under the pose scale, the heart's JEI button factory, the inventory snapshot read from the open menu, the
   recipe picture in the badge tooltip.

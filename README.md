@@ -115,7 +115,7 @@ A grid of bookmarked items on the left of inventory screens and JEI's recipe scr
   default item for that tag in every recipe.
 - Bees from Productive Bees can be bookmarked, with the right icon, name and recipes.
 
-**Groups** - the thin strip left of the slots:
+**Groups** (the thin strip left of the slots):
 - **Drag with left click** over rows to make a group or extend one; **drag with right click** to take rows out.
 - **Left click** the strip: toggle todo-list view (one recipe per row). **Right click**: toggle crafting chain (green
   bracket, see Crafting chains below). **Alt + left click**: collapse or expand the group.
@@ -168,6 +168,10 @@ group has to run so the end result gets everything it needs, using what you alre
   **Shift + Ctrl** plans the full amount again, even what the inventory already holds (like Ctrl + Shift + C).
 - Crafting tools (GregTech hammers, files...) are listed by the **durability** the chain needs, in blue, and turn red
   when all the tools of that kind in your inventory together don't have enough. A worn tool counts as the same tool.
+- Results that only drop with a chance (GregTech's chanced outputs, Create's crushing extras) are listed with their recipe
+  but never counted: the chain plans as if they did not drop. The recipe's tooltip in the crafting tree (hold Shift) has a
+  "Chance, not counted" line. Mods that draw their chance themselves (Mekanism's sawmill, Immersive Engineering's
+  crusher and arc furnace, Ars Nouveau's crush) can't be detected, so their results are still counted.
 - **Alt + click** a recipe in a chain to collapse it into one block.
 - Storage you open tints the items the crafting trees in crafting mode on this page still need (orange); setting **Highlight Chain Items**.
 
@@ -185,8 +189,10 @@ group has to run so the end result gets everything it needs, using what you alre
   of the replaced node, if any; else the heart's selected result when the recipe does not make that item). The click
   never turns a favorite off: it replaces that item's earlier favorite, and other items lose this recipe as their
   favorite, as with any favorite. Closing the recipe screen without picking (Esc) goes back to the tree.
-- The tree shows one branch per recipe covering all its outputs, not just the main result. Hover any slot of a merged
+- The tree shows one branch per recipe, covering all its outputs, byproducts included. Hover any slot of a merged
   node for its own tooltip; the output you picked shows first.
+- **Middle click** a node that accepts several items (or **Shift + scroll** on it) to change that node only. **Middle click**
+  an item in the bottom bar to swap it in the whole tree.
 - The crafting table button turns on **crafting mode**: the tree counts your inventory live (about once a second), so the
   have and still-needed numbers and the greyed items follow what you carry, and storage you open is tinted for what the tree still needs.
 - The toolbar can use an inventory snapshot, fit the tree to the view, collapse finished items, collapse or expand all,
@@ -213,12 +219,12 @@ When a run ends short, chat names the recipes that came up short, how many were 
 
 - With the mod on the server too (single player included), the whole chain goes to the server in one request (several
   for very long chains) and the server crafts it in one tick, so lag can't break a run. This works at a crafting table,
-  the inventory's 2x2 grid, a Tinkers' Crafting Station (with no chest next to it), an AE2 crafting terminal (wireless
-  ones too), a Sophisticated Storage or Backpacks crafting upgrade and an Ars Nouveau storage lectern. The server only crafts shaped and shapeless recipes here; others (map cloning, dyeing, special recipes) go by clicks.
+  the inventory's 2x2 grid, a Tinkers' Crafting Station (a chest beside it counts as storage), an AE2 crafting terminal
+  (wireless ones too), a Sophisticated Storage or Backpacks crafting upgrade and an Ars Nouveau storage lectern. The server only crafts shaped and shapeless recipes here; others (map cloning, dyeing, special recipes) go by clicks.
 - Anywhere else, or on a server without the mod, it crafts by clicks: it moves the ingredients with JEI's recipe transfer
   and crafts as many sets at once as fit. JEI must be installed on the server in multiplayer.
 - It works at any crafting table JEI can fill, such as Tinkers' Crafting Station and Sophisticated Storage's crafting
-  upgrade (not while the upgrade refills its own grid). Leftover ingredients go back into the table's own storage
+  upgrade (with its "refill grid" option on, the option is turned off for the run and back on at its end). Leftover ingredients go back into the table's own storage
   (a crafting station's side chest, the Sophisticated storage) when they came from there, and so do the items made
   on the way. The crafted items and your own tools end up in your inventory.
 - It works in an AE2 crafting terminal too (not tested on 26.2 yet): the network's items count as yours, the grid is filled
@@ -235,7 +241,7 @@ When a run ends short, chat names the recipes that came up short, how many were 
   back in their old slots afterwards).
 - Server owners: `config/neiaddon-server.toml` has `autocraftMillisPerTick` (0 = no limit, the default; 0 to 1000), the
   most server time one player's autocrafting request may use per tick. At least one step (up to 64 crafts of one
-  recipe) always runs. It is read once, so a change needs a server restart. An older version of the mod on a limited
+  recipe) always runs. The server picks up a change within a second, no restart needed. An older version of the mod on a limited
   server crafts by clicks.
 - Recipes JEI can't move into a crafting grid (furnaces, machines) are skipped.
 
@@ -281,13 +287,13 @@ Ctrl + Alt + scroll step. Type a number, click + / -, or scroll over it (Shift: 
   of the screen instead. Your own groups: `config/neiaddon/subsets/<name>.cfg`, one `Group = filter, ...` per line, with
   the filters of `collapsibleitems.cfg`.
 - **Collapsible item groups** (off by default, Settings > Inventory): families of items like wool, concrete, dyes,
-  spawn eggs and potions show as one entry with a green +. **Alt + click** opens or closes a group - during a search
-  too, where the list changes right away: a closed group shows the first of its items matching your search, and a
+  spawn eggs and potions show as one entry with a green +. **Alt + click** opens or closes a group, also during a search, where the list changes right away: a closed group shows the first of its items matching your search, and a
   narrowing search narrows that entry; if everything your search leaves in JEI's list is from one group, that group
   shows open for the search. Edit or add groups in `config/neiaddon/collapsibleitems.cfg` with item tags
   (`#minecraft:wool`), mods (`@ae2`) or item ids with `*` (`*:*_spawn_egg`).
   `collapsibleitems.cfg` and an example file in `config/neiaddon/subsets/` are created on the first start, with
   examples in comments.
+- When groups or hidden items change many entries at once, JEI's item list stays on the page you were on.
 - **Item Untranslator**: when the game is not in English, JEI's search also finds items by their English name.
 - **Ctrl + C / Ctrl + D / Ctrl + X** over an item copy its name, tags or id.
 - **Ctrl + L** sends the item to chat as a link others can click to bookmark it; **Ctrl + Shift + L** sends a recipe,
@@ -352,8 +358,8 @@ Technical notes for each feature are in [BUILDING.md](BUILDING.md).
 Tested in game on NeoForge and Fabric. Not every feature has been tried in every setup; bug reports are welcome in the
 [issue tracker](../../issues).
 
-Not ported from NEI: NC/chance badges (JEI has no API for them), drop chances in the
-chain maths (JEI gives no chance data on recipe slots).
+Not ported from NEI: NC/chance badges (JEI has no API for them). Results that only drop with a chance are
+listed but never counted in the chain maths.
 
 ## Building
 

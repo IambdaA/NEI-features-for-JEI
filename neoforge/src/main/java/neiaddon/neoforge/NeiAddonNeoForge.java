@@ -67,6 +67,11 @@ public final class NeiAddonNeoForge {
             .playToClient(
                 Craft.CraftChainResult.TYPE,
                 Craft.CraftChainResult.STREAM_CODEC,
-                (packet, context) -> context.enqueueWork(() -> AutoCraft.serverChainResult(packet)));
+                (packet, context) -> context.enqueueWork(() -> AutoCraft.serverChainResult(packet)))
+            .playToServer(
+                Craft.CraftSpecialRequest.TYPE,
+                Craft.CraftSpecialRequest.STREAM_CODEC,
+                (packet, context) -> context.enqueueWork(
+                    () -> CraftServer.handleSpecial((ServerPlayer) context.player(), packet)));
     }
 }

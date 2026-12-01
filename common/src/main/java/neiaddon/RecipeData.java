@@ -25,6 +25,8 @@ public final class RecipeData {
         public final List<String> options;
         /** An ingredient whose tag slot the player picked (a saved tag default or a kept pick; #39). */
         public boolean picked;
+        /** A result that drops only with a chance below 100%: shown with its recipe, never counted as made. */
+        public boolean chanced;
 
         public Part(ItemStack stack, long factor, List<String> options) {
             this.stack = stack.copyWithCount(1);
@@ -52,6 +54,18 @@ public final class RecipeData {
         if (subtyped != null) return subtyped;
         return BuiltInRegistries.ITEM.getKey(stack.getItem())
             .toString();
+    }
+
+    /**
+     * The result the recipe is known by (its icon in the bookmarks): the first one that is not chanced, else the first
+     * one. Null when there are no results.
+     */
+    public Part lead() {
+        if (results.isEmpty()) return null;
+        for (Part part : results) {
+            if (!part.chanced) return part;
+        }
+        return results.get(0);
     }
 
     public boolean isEmpty() {
