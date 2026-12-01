@@ -11,7 +11,7 @@ import neiaddon.event.SubscribeEvent;
 import neiaddon.event.ClientTickEvent;
 
 /**
- * A chat message on joining a world: this release is a big one, so it asks players to report problems on GitHub. Shown
+ * A chat message on joining a world: it asks players to report anything that works differently from NEI on GitHub. Shown
  * once per game session, a few seconds after joining (after the JEI++ note, if that one shows); the "turn off" link
  * (caught in {@link ShareClient}, nothing is sent to the server) or the setting (Inventory > Release Note in Chat) turns
  * it off.
@@ -56,8 +56,7 @@ public final class ReleaseNote {
                 .withHoverEvent(new HoverEvent.ShowText(Component.literal("Turns off Release Note in Chat (NEI Features Options > Inventory)"))));
         return Component.literal("[NEI Features] ")
             .withStyle(ChatFormatting.GOLD)
-            .append(Component.literal("This release is an ambitious one, with a lot of new features. If you find any issues, "
-                + "please report them on ")
+            .append(Component.literal("If you notice any inconsistencies with actual NEI features please report them on ")
                 .withStyle(ChatFormatting.YELLOW))
             .append(github)
             .append(Component.literal(". ")

@@ -118,6 +118,8 @@ final class Counting {
     static void noteCrafted(long n) {
         walker.crafted(n);
         craftedBy.merge(current, n, Long::sum);
+        // crafts again after a give-up: the old reason no longer says why the recipe is short
+        if (n > 0) giveUpWhy.remove(current);
         // The visit's crafts, for the one-set-a-time note (see startTopUp)
         visitCrafts += n;
     }

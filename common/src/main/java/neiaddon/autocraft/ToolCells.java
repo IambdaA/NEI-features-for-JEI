@@ -2,7 +2,6 @@ package neiaddon.autocraft;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import neiaddon.CraftSlots;
 import neiaddon.FluidStacks;
 import neiaddon.NeiAddon;
@@ -11,11 +10,16 @@ import neiaddon.Tools;
 import neiaddon.chain.ChainItem;
 import neiaddon.chain.GridMath;
 import net.minecraft.client.Minecraft;
+import net.minecraft.util.context.ContextMap;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingRecipe;
-import net.minecraft.world.item.crafting.Ingredient;
-import net.minecraft.world.item.crafting.ShapedRecipe;
+import net.minecraft.world.item.crafting.display.RecipeDisplay;
+import net.minecraft.world.item.crafting.display.ShapedCraftingRecipeDisplay;
+import net.minecraft.world.item.crafting.display.ShapelessCraftingRecipeDisplay;
+import net.minecraft.world.item.crafting.display.SlotDisplay;
+import net.minecraft.world.item.crafting.display.SlotDisplayContext;
+import net.minecraft.world.level.Level;
 
 import static neiaddon.autocraft.Cleanup.*;
 import static neiaddon.autocraft.ClickPath.*;
@@ -70,8 +74,8 @@ final class ToolCells {
             int cell = toolCell(mc, recipeId, tool, taken);
             Slot into = cell >= 0 ? gridSlots.get(cell) : null;
             if (into == null || into.hasItem()) {
-                // No cell to be had - a shapeless recipe has no cells at
-                // all (any empty cell is its cell), or the layout could not be read: the first empty cell
+                // No cell to be had - a real shapeless recipe has no cells
+                // at all (any empty cell is its cell), or the layout could not be read: the first empty cell
                 into = null;
                 for (Slot slot : gridSlots) {
                     if (slot.hasItem()) continue;
@@ -129,22 +133,25 @@ final class ToolCells {
 
     /**
      * The grid cell the visited recipe gives this tool. A shaped recipe's tool sits in a fixed cell, and the fill of
-     * the viewer moves each ingredient of the recipe's own w x h grid to a slot of the 3x3 grid. The cell comes from
-     * the vanilla recipe behind the chain's recipe id (see {@link Visits#vanillaCrafting}). Which placement is used: for a
-     * shaped recipe in a 9-slot grid, the one the fill really used, found by {@link #fillOffset} from the grid's
-     * contents (a smaller-than-3x3 recipe is not always at the JEI table's place, see
-     * {@link GridMath#craftingIndex}, so the tool must go by the fill's placement); otherwise the table's placement. {@code taken} holds the grid indices
-     * already spoken for. -1 when no cell can be derived: a shapeless recipe has no cells at all (any empty cell is its
-     * cell), the vanilla recipe cannot be found, or its size is not that of the grid; the caller then falls back to the
-     * first empty cell.
+     * the viewer moves each ingredient of the recipe's own w x h grid to a slot of the 3x3 grid. The cells come from the
+     * display of the vanilla recipe behind the chain's recipe id (see {@link Visits#vanillaCrafting} and
+     * {@link #layoutOf}), which a dedicated server and a single player client read alike. A bridged recipe (its display
+     * is shapeless, lists the whole square, and marks its empty cells) has its square as its layout. Which placement is
+     * used: for a shaped recipe in a 9-slot grid, the one the fill really used, found by {@link #fillOffset} from the
+     * grid's contents (a smaller-than-3x3 recipe is not always at the JEI table's place, see
+     * {@link GridMath#craftingIndex}, so the tool must go by the fill's placement); otherwise the table's placement.
+     * {@code taken} holds the grid indices already spoken for. -1 when no cell can be derived: a real shapeless recipe
+     * (no marked empty cell), the vanilla recipe cannot be found, or its size is not that of the grid; the caller then
+     * falls back to the first empty cell.
      */
     static int toolCell(Minecraft mc, String recipeId, ChainItem tool, java.util.Set<Integer> taken) {
         CraftingRecipe crafting = vanillaCrafting(mc, recipeId);
-        // 26.x: only a shaped recipe has cells (the layout of a bridged recipe is not readable here)
-        if (!(crafting instanceof ShapedRecipe shaped)) return -1;
-        List<Optional<Ingredient>> cells = shaped.getIngredients();
-        int w = shaped.getWidth();
-        int h = shaped.getHeight();
+        if (crafting == null || mc.level == null) return -1;
+        Layout layout = layoutOf(crafting, mc.level);
+        if (layout == null) return -1;
+        List<Cell> cells = layout.cells();
+        int w = layout.w();
+        int h = layout.h();
         if (!GridMath.validSize(w, h, cells.size())) return -1;
         ItemStack want = FluidStacks.stackOf(tool.item);
         java.util.function.IntUnaryOperator used = i -> GridMath.craftingIndex(i, w, h);
@@ -156,20 +163,86 @@ final class ToolCells {
                 taken::contains);
     }
 
+    /** One cell of a recipe's layout, as its display gives it: empty, or the stacks it accepts. */
+    record Cell(boolean empty, List<ItemStack> stacks) {
+
+        /** Does this cell take the stack: a non-empty cell with a stack of the same item among its own. */
+        boolean accepts(ItemStack stack) {
+            if (empty || stack.isEmpty()) return false;
+            for (ItemStack option : stacks) {
+                if (ItemStack.isSameItem(option, stack)) return true;
+            }
+            return false;
+        }
+    }
+
+    /** A recipe's crafting layout: its width, its height and its cells in row-major order. */
+    private record Layout(int w, int h, List<Cell> cells) {}
+
+    /**
+     * The layout of a crafting recipe, from the first of its displays that has one (see {@link #layoutOf(RecipeDisplay,
+     * Level)}), or null when none does.
+     */
+    private static Layout layoutOf(CraftingRecipe crafting, Level level) {
+        for (RecipeDisplay display : crafting.display()) {
+            try {
+                Layout layout = layoutOf(display, level);
+                if (layout != null) return layout;
+            } catch (RuntimeException | LinkageError e) {
+                // a display that can't be read is skipped; the other displays are still tried
+                if (!layoutWarned) {
+                    layoutWarned = true;
+                    NeiAddon.LOGGER.warn("Could not read a crafting display's layout, the tool goes to the first empty cell", e);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean layoutWarned;
+
+    /**
+     * The layout of one display: a shaped display's own w x h cells, or a bridged recipe's square. A bridged recipe
+     * shows as a shapeless display that lists the whole square with its empty cells marked. A real shapeless recipe
+     * marks none, so it has no layout and keeps the first empty cell. Null for any other display.
+     */
+    private static Layout layoutOf(RecipeDisplay display, Level level) {
+        ContextMap context = SlotDisplayContext.fromLevel(level);
+        if (display instanceof ShapedCraftingRecipeDisplay shaped) {
+            return new Layout(shaped.width(), shaped.height(), cellsOf(shaped.ingredients(), context));
+        }
+        if (display instanceof ShapelessCraftingRecipeDisplay shapeless) {
+            List<SlotDisplay> slots = shapeless.ingredients();
+            int square = GridMath.squareSide(slots.size());
+            // the marker is what tells a bridged square from a real shapeless recipe (GregTech has no 26.x release)
+            boolean marked = slots.stream().anyMatch(slot -> slot instanceof SlotDisplay.Empty);
+            if (square < 0 || !marked) return null;
+            return new Layout(square, square, cellsOf(slots, context));
+        }
+        return null;
+    }
+
+    /** The cells of a display's slot list: an empty marker, or a slot with no stacks, is an empty cell. */
+    private static List<Cell> cellsOf(List<SlotDisplay> slots, ContextMap context) {
+        List<Cell> cells = new ArrayList<>(slots.size());
+        for (SlotDisplay slot : slots) {
+            List<ItemStack> stacks = slot instanceof SlotDisplay.Empty ? List.of() : slot.resolveForStacks(context);
+            cells.add(new Cell(stacks.isEmpty(), stacks));
+        }
+        return cells;
+    }
+
     /** Which cells of the recipe are empty. */
-    private static boolean[] cellsEmpty(List<Optional<Ingredient>> cells) {
+    private static boolean[] cellsEmpty(List<Cell> cells) {
         boolean[] empty = new boolean[cells.size()];
-        for (int i = 0; i < empty.length; i++) empty[i] = cells.get(i).map(Ingredient::isEmpty).orElse(true);
+        for (int i = 0; i < empty.length; i++) empty[i] = cells.get(i).empty();
         return empty;
     }
 
     /** Which non-empty cells of the recipe accept the tool. */
-    private static boolean[] cellsTakeTool(List<Optional<Ingredient>> cells, ItemStack want) {
+    private static boolean[] cellsTakeTool(List<Cell> cells, ItemStack want) {
         boolean[] takes = new boolean[cells.size()];
-        for (int i = 0; i < takes.length; i++) {
-            Ingredient cell = cells.get(i).orElse(null);
-            takes[i] = cell != null && !cell.isEmpty() && cell.test(want);
-        }
+        for (int i = 0; i < takes.length; i++) takes[i] = cells.get(i).accepts(want);
         return takes;
     }
 
@@ -187,9 +260,9 @@ final class ToolCells {
      * otherwise the one other offset that fits is the fill's; with none, or several, that fit without the table's, null.
      * Mirrored placements are not tried: the fill's mirror image is not a case seen in the logs.
      */
-    static int[] fillOffset(String recipeId, List<Optional<Ingredient>> cells, int w, int h, ItemStack want) {
+    static int[] fillOffset(String recipeId, List<Cell> cells, int w, int h, ItemStack want) {
         int[] only = GridMath.fillOffset(w, h, cellsEmpty(cells), cellsTakeTool(cells, want), gridHasItem(),
-            (cell, slot) -> cells.get(cell).map(c -> c.test(gridSlots.get(slot).getItem())).orElse(false));
+            (cell, slot) -> cells.get(cell).accepts(gridSlots.get(slot).getItem()));
         if (only == null) return null;
         NeiAddon.LOGGER.info("Autocrafting: the fill placed {} at column {}, row {}, not at the JEI table's place; the tool goes by that placement",
             recipeId, only[0], only[1]);

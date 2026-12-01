@@ -24,6 +24,10 @@ import java.util.Set;
  * {@code amount = factor * multiplier}. {@link #options} holds every item the slot accepts (tags), including
  * {@link #item} itself. {@link #payload} is the caller's own object; copies made by the maths keep it so the caller
  * can map the calculated values back.
+ *
+ * <p>
+ * {@link #chanced} marks a result that drops only with a chance below 100%: it is listed with its recipe, but
+ * {@link #amount(long)} is always 0 and the maths never counts it as made.
  */
 public final class ChainItem {
 
@@ -56,6 +60,8 @@ public final class ChainItem {
      * inventory and -2 for a container's storage when pulling items.
      */
     public final int source;
+    /** A result that drops only with a chance below 100% (see the class comment). Never true for other types. */
+    public final boolean chanced;
     public long multiplier;
 
     public ChainItem(String item, String recipeId, Type type, long factor, long multiplier, Set<String> options,
@@ -65,7 +71,13 @@ public final class ChainItem {
 
     public ChainItem(String item, String recipeId, Type type, long factor, long multiplier, Set<String> options,
         Object payload, int source) {
+        this(item, recipeId, type, factor, multiplier, options, payload, source, false);
+    }
+
+    public ChainItem(String item, String recipeId, Type type, long factor, long multiplier, Set<String> options,
+        Object payload, int source, boolean chanced) {
         this.source = source;
+        this.chanced = chanced && type == Type.RESULT;
         this.item = item;
         this.recipeId = recipeId;
         this.type = type == null ? Type.ITEM : type;
@@ -79,7 +91,7 @@ public final class ChainItem {
     }
 
     public ChainItem copyWithMultiplier(long multiplier) {
-        return new ChainItem(item, recipeId, type, factor, multiplier, options, payload, source);
+        return new ChainItem(item, recipeId, type, factor, multiplier, options, payload, source, chanced);
     }
 
     public boolean containsItems(ChainItem other) {
@@ -98,7 +110,7 @@ public final class ChainItem {
     }
 
     public long amount(long multiplier) {
-        return saturatedMultiply(factor, multiplier);
+        return chanced ? 0 : saturatedMultiply(factor, multiplier);
     }
 
     /** Runs of the recipe needed to reach {@code amount} (rounded up). */
@@ -116,13 +128,13 @@ public final class ChainItem {
 
     @Override
     public int hashCode() {
-        return Objects.hash(source, type.toInt(), recipeId, item);
+        return Objects.hash(source, type.toInt(), recipeId, item, chanced);
     }
 
     @Override
     public boolean equals(Object object) {
         if (object instanceof ChainItem other) {
-            return source == other.source && type == other.type && item.equals(other.item) && Objects.equals(recipeId, other.recipeId);
+            return source == other.source && type == other.type && chanced == other.chanced && item.equals(other.item) && Objects.equals(recipeId, other.recipeId);
         }
         return false;
     }

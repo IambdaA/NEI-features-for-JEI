@@ -285,7 +285,7 @@ public final class NeiSettings extends Screen {
             .toggle("Show Hotkeys", "List the keys that work on an item in its tooltip while Alt is held.", AddonConfig.SHOW_HOTKEYS)
             .toggle("Show Item Quantity Widget", "The quantity field above the JEI item list.", AddonConfig.QUANTITY_WIDGET)
             .enabled("Autocrafting", "Allow autocrafting of bookmarked recipes and craftables.", AddonConfig.AUTOCRAFTING)
-            .enabled("Collapsible Item Groups", "Families of items (wool colours, spawn eggs, potions...) show as one entry in JEI's item list; Alt+click opens or closes a group, also during a search, where the list changes right away. The groups are in config/neiaddon/collapsibleitems.cfg. While a group is closed its other items are out of JEI's list - during a search the shown entry is the first of its items that matches the search. A group shows open while your search's results are all from that one group.", AddonConfig.COLLAPSIBLE_ITEMS)
+            .enabled("Collapsible Item Groups", "Families of items (wool colours, spawn eggs, potions...) show as one entry in JEI's item list; Alt+click opens or closes a group, also during a search, where the list changes right away. The groups are in config/neiaddon/collapsibleitems.cfg. While a group is closed its other items are out of JEI's list. During a search the shown entry is the first of its items that matches the search. A group shows open while your search's results are all from that one group.", AddonConfig.COLLAPSIBLE_ITEMS)
             .enabled("Subsets", "The Subsets button and menu next to the N button (or at the top of the screen). Off hides both.", AddonConfig.SUBSETS)
             .choice("Subsets Widget Position", "Bottom: the S button next to N. Top: an Item Subsets button at the top centre of the screen (the S button when there is no room above the window).",
                 AddonConfig.SUBSETS_POSITION, "Bottom", "Top")
@@ -561,6 +561,10 @@ public final class NeiSettings extends Screen {
         int cw = contentW();
         int lb = listBottom();
         List<String> tip = new ArrayList<>();
+
+        // The list gets its own opaque background: in a world, renderBackground is see-through, so the HUD
+        // (hearts, hotbar) showed through behind the bottom rows
+        g.fill(slotX(), LIST_TOP, slotX() + slotW(), lb, 0xFF101010);
 
         // #45: draw the scroll bar's track only when there is a scroll bar: short pages used to show
         // an empty black track under the (already gated) thumb

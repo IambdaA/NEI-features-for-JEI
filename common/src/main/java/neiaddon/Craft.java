@@ -9,11 +9,10 @@ import net.minecraft.resources.Identifier;
 
 /**
  * The messages of server-side autocrafting. The client asks the server to craft one recipe a number of times at the
- * open vanilla crafting grid or Tinkers' Crafting Station (without a side inventory); {@link CraftServer} does it in
- * one server tick. The server answers how many crafts
- * it made and why it stopped. The encode / decode methods and the two ids are the wire format; each loader carries them
- * on a channel of its own, so a server with an older addon (which has the chat link channel but no handler for these)
- * never sees them.
+ * open vanilla crafting grid or Tinkers' Crafting Station (a side chest counts as storage); {@link CraftServer} does it
+ * in one server tick. The server answers how many crafts it made and why it stopped. The encode / decode methods and
+ * the two ids are the wire format; each loader carries them on a channel of its own, so a server with an older addon
+ * (which has the chat link channel but no handler for these) never sees them.
  *
  * <p>
  * A whole chain goes in one request ({@link CraftChainRequest}, its own channel): the server crafts its steps in order
@@ -32,8 +31,12 @@ public final class Craft {
         Identifier.fromNamespaceAndPath(NeiAddon.MODID, "craft_chain_request");
     public static final Identifier CHAIN_RESULT =
         Identifier.fromNamespaceAndPath(NeiAddon.MODID, "craft_chain_result");
+    public static final Identifier CRAFT_SPECIAL_REQUEST =
+        Identifier.fromNamespaceAndPath(NeiAddon.MODID, "craft_special_request");
     /** Most item ids a request may name; a recipe grid has at most 9 inputs, the rest is slack. */
     public static final int MAX_PREFERRED = 64;
+    /** The widest grid a special request's cells may describe (the 3x3 crafting table). */
+    public static final int MAX_SIDE = 3;
     /** Most crafts of one recipe in one step (a step never asks for more than one JEI batch). */
     public static final int MAX_TIMES = 64;
     /** Most steps in one chain request. */
@@ -227,6 +230,57 @@ public final class Craft {
             List<ChainAnswer> results = new ArrayList<>(n);
             for (int i = 0; i < n; i++) results.add(ChainAnswer.decode(buf));
             return new CraftChainResult(requestId, results);
+        }
+    }
+
+    /**
+     * Client to server: craft a special recipe (neither shaped nor shapeless) {@code times} times, with the items the
+     * client would put in its grid. {@code cells} is {@code side} x {@code side} entries in row-major order, an item id
+     * or null for an empty cell; {@code side} is 2 (the inventory's grid) or 3 (the crafting table, Tinkers' station).
+     * Sent only when the server has this channel; an older server never sees it, and nothing else changes for it. A
+     * request with a side outside 1..{@link #MAX_SIDE} decodes to no cells, and the server answers BAD_RECIPE.
+     */
+    public record CraftSpecialRequest(int requestId, int containerId, Identifier recipe, int times, int side,
+        List<Identifier> cells) implements CustomPacketPayload {
+
+        public static final Type<CraftSpecialRequest> TYPE = new Type<>(CRAFT_SPECIAL_REQUEST);
+        public static final StreamCodec<FriendlyByteBuf, CraftSpecialRequest> STREAM_CODEC = StreamCodec
+            .of((buf, m) -> encode(m, buf), CraftSpecialRequest::decode);
+
+        @Override
+        public Type<CraftSpecialRequest> type() {
+            return TYPE;
+        }
+
+        public static void encode(CraftSpecialRequest m, FriendlyByteBuf buf) {
+            buf.writeVarInt(m.requestId);
+            buf.writeVarInt(m.containerId);
+            buf.writeIdentifier(m.recipe);
+            buf.writeVarInt(m.times);
+            buf.writeVarInt(m.side);
+            // decode reads cells only for a side in 1..MAX_SIDE, so nothing follows any other side
+            if (m.side < 1 || m.side > MAX_SIDE) return;
+            int n = m.side * m.side;
+            for (int i = 0; i < n; i++) {
+                Identifier cell = i < m.cells.size() ? m.cells.get(i) : null;
+                buf.writeBoolean(cell != null);
+                if (cell != null) buf.writeIdentifier(cell);
+            }
+        }
+
+        public static CraftSpecialRequest decode(FriendlyByteBuf buf) {
+            int requestId = buf.readVarInt();
+            int containerId = buf.readVarInt();
+            Identifier recipe = buf.readIdentifier();
+            int times = buf.readVarInt();
+            int side = buf.readVarInt();
+            if (side < 1 || side > MAX_SIDE) return new CraftSpecialRequest(requestId, containerId, recipe, times, 0,
+                List.of());
+            List<Identifier> cells = new ArrayList<>(side * side);
+            for (int i = 0; i < side * side; i++) {
+                cells.add(buf.readBoolean() ? buf.readIdentifier() : null);
+            }
+            return new CraftSpecialRequest(requestId, containerId, recipe, times, side, cells);
         }
     }
 

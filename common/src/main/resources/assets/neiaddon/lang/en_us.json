@@ -34,6 +34,7 @@
   "neiaddon.tree.accepts": "Accepts following",
   "neiaddon.tree.accepts.scroll": "Change Item",
   "neiaddon.tree.items.results": "Results",
+  "neiaddon.tree.items.chanced": "Chance, not counted",
   "neiaddon.tree.items.ingredients": "Ingredients",
   "neiaddon.tree.items.ingredients_needed": "Ingredients Needed",
   "neiaddon.tree.stats.handlers": "Handlers",

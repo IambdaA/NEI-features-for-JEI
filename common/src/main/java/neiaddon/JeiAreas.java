@@ -134,6 +134,20 @@ public final class JeiAreas {
             .orElse(null);
     }
 
+    /** A method of one parameter (any type) with this name, declared on the class or a superclass, or null. */
+    static Method methodTaking(Class<?> type, String name) {
+        for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+            for (Method m : c.getDeclaredMethods()) {
+                if (m.getName()
+                    .equals(name) && m.getParameterCount() == 1) {
+                    m.setAccessible(true);
+                    return m;
+                }
+            }
+        }
+        return null;
+    }
+
     private static Field cachedField(Class<?> type, String name) {
         return FIELDS.computeIfAbsent(type.getName() + '.' + name, k -> {
             try {

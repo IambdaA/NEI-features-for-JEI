@@ -11,11 +11,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import mezz.jei.api.gui.IRecipeLayoutDrawable;
+import mezz.jei.api.gui.ingredient.IRecipeSlotDrawable;
 import mezz.jei.api.gui.ingredient.IRecipeSlotView;
 import mezz.jei.api.gui.ingredient.IRecipeSlotsView;
 import mezz.jei.api.helpers.IPlatformFluidHelper;
 import neiaddon.platform.ClientPlatform;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.Fluids;
 import mezz.jei.api.ingredients.ITypedIngredient;
@@ -47,6 +50,11 @@ public final class RecipeShape {
         public int active;
         /** The active item is the player's pick: a saved tag default or a kept pick, not a favorite's (#39). */
         public boolean picked;
+        /**
+         * An output that drops only with a chance below 100% (the recipe's own chance lines): shown with
+         * its recipe, never counted as made. Always false for inputs.
+         */
+        public boolean chanced;
 
         Slot(List<Alt> alts) {
             this.alts = alts;
@@ -89,6 +97,7 @@ public final class RecipeShape {
             Slot n = new Slot(s.alts);
             n.active = s.active;
             n.picked = s.picked;
+            n.chanced = s.chanced;
             c.outputs.add(n);
         }
         return c;
@@ -99,6 +108,7 @@ public final class RecipeShape {
         final ItemStack stack;
         long factor;
         boolean picked;
+        boolean chanced;
         final Set<String> options = new LinkedHashSet<>();
 
         Acc(ItemStack stack) {
@@ -117,9 +127,12 @@ public final class RecipeShape {
         Map<String, Acc> results = new LinkedHashMap<>();
         for (Slot slot : outputs) {
             Alt a = slot.chosen();
-            Acc acc = results.computeIfAbsent(a.id(), k -> new Acc(a.stack()));
+            // a chanced result is its own part: it never merges with a guaranteed result of the same item ('?' is not
+            // in any item id, so the key cannot clash)
+            Acc acc = results.computeIfAbsent(slot.chanced ? "?" + a.id() : a.id(), k -> new Acc(a.stack()));
             acc.factor += a.count();
             acc.options.add(a.id());
+            acc.chanced = slot.chanced;
         }
         if (leadResult != null && results.containsKey(leadResult)) {
             Map<String, Acc> ordered = new LinkedHashMap<>();
@@ -132,7 +145,9 @@ public final class RecipeShape {
                 .removeIf(k -> !k.equals(onlyResultId));
         }
         for (Acc acc : results.values()) {
-            data.results.add(new RecipeData.Part(acc.stack, acc.factor, new ArrayList<>(acc.options)));
+            RecipeData.Part part = new RecipeData.Part(acc.stack, acc.factor, new ArrayList<>(acc.options));
+            part.chanced = acc.chanced;
+            data.results.add(part);
         }
 
         Map<String, Acc> ingredients = new LinkedHashMap<>();
@@ -154,7 +169,10 @@ public final class RecipeShape {
     // ---------------------------------------------------------------- reading a JEI layout
 
     public static RecipeShape read(IRecipeLayoutDrawable<?> layout) {
-        return read(layout.getRecipeSlotsView(), idOf(layout));
+        String id = idOf(layout);
+        RecipeShape shape = read(layout.getRecipeSlotsView(), id);
+        GtChance.apply(id, layout, shape.outputs);
+        return shape;
     }
 
     public static RecipeShape read(IRecipeSlotsView view, String id) {
@@ -164,9 +182,82 @@ public final class RecipeShape {
             if (role != RecipeIngredientRole.INPUT && role != RecipeIngredientRole.OUTPUT) continue;
             List<Alt> alts = altsOf(slot);
             if (alts.isEmpty()) continue;
-            (role == RecipeIngredientRole.INPUT ? shape.inputs : shape.outputs).add(new Slot(alts));
+            Slot s = new Slot(alts);
+            s.chanced = role == RecipeIngredientRole.OUTPUT && chancedSlot(slot);
+            (role == RecipeIngredientRole.INPUT ? shape.inputs : shape.outputs).add(s);
         }
         return shape;
+    }
+
+    // ---------------------------------------------------------------- chances
+
+    /** Translation keys of the chance lines that always mean a drop below 100%. */
+    private static final Set<String> CHANCE_KEYS = Set.of(
+        "create.recipe.processing.chance",
+        "jei.farmersdelight.chance",
+        "gtceu.gui.content.chance_no_boost",
+        "gtceu.gui.content.chance_no_boost_logic",
+        "gtceu.gui.content.chance_base",
+        "gtceu.gui.content.chance_base_logic",
+        "info.cofh.chance",
+        "info.cofh.chance_additional");
+
+    /** Keys that contain "chance" but are not a drop chance: inputs that are not consumed, and a miner's weight. */
+    private static final Set<String> NOT_DROP_CHANCE_KEYS = Set.of("occultism.jei.miner.chance");
+
+    /**
+     * Whether a JEI output slot says its item drops only sometimes: one of its tooltip lines (the mods' own tooltip
+     * callbacks, which draw nothing) is a chance line. Any problem reading the tooltip counts the slot as certain.
+     */
+    static boolean chancedSlot(IRecipeSlotView slot) {
+        if (!(slot instanceof IRecipeSlotDrawable drawable)) return false;
+        try {
+            for (Component line : drawable.getTooltip()) {
+                if (chanceLine(line)) return true;
+            }
+        } catch (RuntimeException | LinkageError e) {
+            NeiAddon.LOGGER.debug("Could not read the tooltip of a recipe slot; its output counts as certain", e);
+        }
+        return false;
+    }
+
+    /** Whether the line or one of its siblings is a chance line (see {@link #chanceKey}). */
+    static boolean chanceLine(Component line) {
+        if (line == null) return false;
+        if (line.getContents() instanceof TranslatableContents text && chanceKey(text)) return true;
+        for (Component sibling : line.getSiblings()) {
+            if (chanceLine(sibling)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Whether a translatable line is a drop chance below 100%: a listed key, a GregTech boosted line, or any other key with
+     * "chance" in it whose first number is below 100 (not a key ending in {@code _nc}, not a weight). Plain text is never
+     * a chance line.
+     */
+    public static boolean chanceKey(TranslatableContents text) {
+        String key = text.getKey();
+        if (CHANCE_KEYS.contains(key) || key.startsWith("gtceu.gui.content.chance_boosted")) return true;
+        if (!key.contains("chance") || key.endsWith("_nc") || NOT_DROP_CHANCE_KEYS.contains(key)) return false;
+        for (Object arg : text.getArgs()) {
+            Double number = numberOf(arg);
+            if (number != null) return number < 100;
+        }
+        return false;
+    }
+
+    /** The argument as a number (a Number, or a String that parses), or null. */
+    private static Double numberOf(Object arg) {
+        if (arg instanceof Number n) return n.doubleValue();
+        if (arg instanceof String s) {
+            try {
+                return Double.parseDouble(s.trim());
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return null;
     }
 
     /** Every item and fluid the slot accepts, each once. */
@@ -185,7 +276,23 @@ public final class RecipeShape {
             alts.add(new Alt(s.copyWithCount(1), (int) Math.min(Integer.MAX_VALUE, amount)));
         }
         addFluids(slot, alts, seen);
+        addIngredients(slot, alts, seen);
         return alts;
+    }
+
+    /** Other JEI ingredients of the slot (Mekanism chemicals, ...), as carrier stacks counted in millibuckets. */
+    private static void addIngredients(IRecipeSlotView slot, List<Alt> alts, Set<String> seen) {
+        if (!Calculator.available()) return;
+        try {
+            for (ITypedIngredient<?> ing : slot.getAllIngredientsList()) {
+                if (ing == null) continue;
+                JeiIngredients.Hit hit = JeiIngredients.of(ing);
+                if (hit == null || !seen.add(RecipeData.idOf(hit.carrier()))) continue;
+                alts.add(new Alt(hit.carrier(), (int) Math.max(1, Math.min(Integer.MAX_VALUE, hit.milliBuckets()))));
+            }
+        } catch (RuntimeException | LinkageError e) {
+            NeiAddon.LOGGER.debug("Could not read the other ingredients of a recipe slot", e);
+        }
     }
 
     /** Fluid ingredients of the slot (JEI's platform fluid type), as carrier stacks counted in millibuckets. */

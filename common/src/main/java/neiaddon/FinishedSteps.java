@@ -103,7 +103,7 @@ final class FinishedSteps {
 
     /** The tree the tree screen builds for this group (CraftingTreeScreen.rebuildTree), then the finished nodes of that tree. */
     private static Set<String> build(Bookmarks.Page page, int gid, Bookmarks.GroupMeta meta, boolean counted) {
-        TreeMath math = new TreeMath(Bookmarks.chainItems(page, gid), meta.collapsedRecipes);
+        TreeMath math = new TreeMath(Bookmarks.treeChainItems(page, gid), meta.collapsedRecipes);
         math.initialItems.clear();
         Map<String, Long> inventory = counted ? CraftingTreeScreen.readInventory() : Map.of();
         for (Map.Entry<String, Long> e : inventory.entrySet()) {

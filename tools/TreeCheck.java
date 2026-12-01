@@ -1,9 +1,12 @@
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import neiaddon.chain.ChainItem;
 import neiaddon.chain.ChainItem.Type;
+import neiaddon.chain.ChainMath;
+import neiaddon.chain.ContainerOps;
 import neiaddon.chain.ReadableNumber;
 import neiaddon.chain.TreeLayout;
 import neiaddon.chain.TreeMath;
@@ -44,6 +47,103 @@ public class TreeCheck {
         boolean ok = got.equals(want);
         System.out.println((ok ? "ok   " : "FAIL ") + what + (ok ? "" : " got " + got + " want " + want));
         if (!ok) failures++;
+    }
+
+    /** A fake game side: the item "tool" comes back as itself, and one tool does {@code toolUses} crafts. */
+    static ContainerOps toolOps(long toolUses) {
+        return toolOps(toolUses, 0);
+    }
+
+    /** The same, with {@code held} crafts' worth of the tool in the player's inventory (ContainerOps.toolCraftsHeld). */
+    static ContainerOps toolOps(long toolUses, long held) {
+        return new ContainerOps() {
+            public long toolCraftsHeld(String itemId) { return "tool".equals(itemId) ? held : 0; }
+            public Object stackOf(ChainItem item) { return item.item; }
+            public Object stackOf(String itemId) { return itemId; }
+            public String idOf(Object stack) { return (String) stack; }
+            public boolean hasContainerItem(Object stack) { return "tool".equals(stack); }
+            public boolean sameForCrafting(Object a, Object b) { return a.equals(b); }
+            public boolean sameItem(Object a, Object b) { return a.equals(b); }
+            public Object remainder(Object stack) { return "tool".equals(stack) ? stack : null; }
+            public Object copy(Object stack) { return stack; }
+            public long usesPerTool(Object stack) { return "tool".equals(stack) ? toolUses : 0; }
+        };
+    }
+
+    /** A fake tool that wears out: each use takes one of its {@code left} uses, and it is gone after the last. */
+    static final class Worn {
+
+        final long left;
+
+        Worn(long left) {
+            this.left = left;
+        }
+    }
+
+    /** A fake game side with a tool that wears out: a fresh "tool" does {@code uses} crafts. */
+    static ContainerOps wearingOps(long uses) {
+        return new ContainerOps() {
+            public Object stackOf(ChainItem item) { return stackOf(item.item); }
+            public Object stackOf(String itemId) { return "tool".equals(itemId) ? new Worn(uses) : itemId; }
+            public String idOf(Object stack) { return stack instanceof Worn ? "tool" : (String) stack; }
+            public boolean hasContainerItem(Object stack) { return stack instanceof Worn; }
+            public boolean sameForCrafting(Object a, Object b) { return sameItem(a, b); }
+            public boolean sameItem(Object a, Object b) { return a instanceof Worn ? b instanceof Worn : a.equals(b); }
+            public Object remainder(Object stack) {
+                if (!(stack instanceof Worn)) return null;
+                long left = ((Worn) stack).left;
+                return left > 1 ? new Worn(left - 1) : null;
+            }
+            public Object copy(Object stack) { return stack; }
+            public long usesPerTool(Object stack) { return stack instanceof Worn ? uses : 0; }
+        };
+    }
+
+    /** The tree of {@code crafts} crafts of a recipe that uses one tool each time; the tool's node. */
+    static TreeSlot toolLeaf(long crafts, long toolUses) {
+        ChainMath.containerOps = toolOps(toolUses);
+        List<ChainItem> g = new ArrayList<>();
+        g.add(item("widget", "U", Type.RESULT, 1, crafts));
+        g.add(item("tool", "U", Type.INGREDIENT, 1, crafts));
+        TreeMath tm = new TreeMath(g, Set.of());
+        TreeLayout tl = new TreeLayout();
+        tl.graph.rebuild(tm);
+        tl.recalculate(Set.of(), Set.of(), null);
+        TreeSlot tool = find(tl, "tool");
+        ChainMath.containerOps = null;
+        return tool;
+    }
+
+    /** Two recipes that each use 50 crafts of the same tool: the ingredient totals sum them first. */
+    static List<ChainItem> toolsInTwoRecipes() {
+        List<ChainItem> g = new ArrayList<>();
+        g.add(item("widget", "U", Type.RESULT, 1, 50));
+        g.add(item("tool", "U", Type.INGREDIENT, 1, 50));
+        g.add(item("gadget", "V", Type.RESULT, 1, 50));
+        g.add(item("tool", "V", Type.INGREDIENT, 1, 50));
+        return g;
+    }
+
+    /** A hull that needs 600 crafts of a tool under one parent and 300 under another (no tool in stock). */
+    static List<ChainItem> toolsUnderTwoParents() {
+        List<ChainItem> g = new ArrayList<>();
+        g.add(item("hull", "H", Type.RESULT, 1, 1));
+        g.add(item("wip", "H", Type.INGREDIENT, 1, 1));
+        g.add(item("sp", "H", Type.INGREDIENT, 1, 1));
+        g.add(item("wip", "W", Type.RESULT, 1, 600));
+        g.add(item("sp", "S", Type.RESULT, 1, 300));
+        g.add(item("tool", "W", Type.INGREDIENT, 1, 600));
+        g.add(item("tool", "S", Type.INGREDIENT, 1, 300));
+        return g;
+    }
+
+    /** A recipe that uses 512 crafts of a tool, with a tool in stock to take them from. */
+    static List<ChainItem> toolInStock() {
+        List<ChainItem> g = new ArrayList<>();
+        g.add(item("widget", "U", Type.RESULT, 1, 512));
+        g.add(item("tool", "U", Type.INGREDIENT, 1, 512));
+        g.add(item("tool", null, Type.ITEM, 1, 512));
+        return g;
     }
 
     static String rows(List<TreeStats.Row> rows) {
@@ -205,6 +305,51 @@ public class TreeCheck {
         fl.graph.rebuild(fm);
         fl.recalculate(Set.of(), Set.of(), null);
         check("entered on the first result: the order does not change", outOrder(fl, "plate"), "[plate, ball, lens]");
+
+        // tools by durability: a fake game side where "tool" comes back as itself and does `toolUses` crafts
+        System.out.println("--- tools");
+        check("tool leaf, 512 crafts, no tool count: the crafts", toolLeaf(512, 0).requestedAmount, 512L);
+        check("tool leaf, 512 crafts, 100 per tool: 6 tools", toolLeaf(512, 100).requestedAmount, 6L);
+        check("tool leaf, never wears out: 1 tool", toolLeaf(512, Long.MAX_VALUE).requestedAmount, 1L);
+        check("tool leaf: the runs still come from the crafts, not the tool count",
+            toolLeaf(512, 100).multiplier, toolLeaf(512, 0).multiplier);
+        ChainMath.containerOps = toolOps(100);
+        TreeMath sm = new TreeMath(toolsInTwoRecipes(), Set.of());
+        new TreeLayout().graph.rebuild(sm);
+        check("ingredients: two tool uses of 50 summed, then 1 tool", rows(TreeStats.inputs(sm)), "[tool 1]");
+        // the hull case: 600 crafts under one parent and 300 under another, 192 crafts per tool: 900 summed, then 5
+        // (dividing the tool counts of the two parents again gave 1)
+        ChainMath.containerOps = toolOps(192);
+        TreeMath hm = new TreeMath(toolsUnderTwoParents(), Set.of());
+        new TreeLayout().graph.rebuild(hm);
+        check("ingredients: 600 and 300 crafts under two parents, 192 per tool, no stock: 5 tools", rows(TreeStats.inputs(hm)), "[tool 5]");
+        // a held tool that covers 192 of the 900 crafts: 708 left to gather, ceil(708 / 192) = 4
+        ChainMath.containerOps = toolOps(192, 192);
+        TreeMath hh = new TreeMath(toolsUnderTwoParents(), Set.of());
+        new TreeLayout().graph.rebuild(hh);
+        check("ingredients: a held tool covering 192 crafts: 4 tools to gather", rows(TreeStats.inputs(hh)), "[tool 4]");
+        // stock that covers all 900 crafts: no tool left to gather, so no row
+        ChainMath.containerOps = toolOps(192, 900);
+        TreeMath hs = new TreeMath(toolsUnderTwoParents(), Set.of());
+        new TreeLayout().graph.rebuild(hs);
+        check("ingredients: stock covering every craft: no row", rows(TreeStats.inputs(hs)), "[]");
+        // the tool row keeps its place between the plain ingredients around it (not moved to the end)
+        List<ChainItem> around = toolsUnderTwoParents();
+        around.add(3, item("coal", "W", Type.INGREDIENT, 1, 600));
+        around.add(item("ore", "S", Type.INGREDIENT, 1, 300));
+        ChainMath.containerOps = toolOps(192, 0);
+        TreeMath ar = new TreeMath(around, Set.of());
+        new TreeLayout().graph.rebuild(ar);
+        check("ingredients: tool row between plain ones, in order", ordered(TreeStats.inputs(ar)), "[coal 600, tool 5, ore 300]");
+        String leaves = hm.items.stream().filter(n -> "tool".equals(n.ingrItem.item)).map(n -> n.requestedAmount)
+            .sorted().map(String::valueOf).collect(Collectors.joining(","));
+        check("the two tool leaves show 2 and 4 tools", leaves, "2,4");
+        // a stock tool that wears out: ChainMath already counts it in tools (6 used), so the row is not converted again
+        ChainMath.containerOps = wearingOps(100);
+        TreeMath stm = new TreeMath(toolInStock(), Set.of());
+        new TreeLayout().graph.rebuild(stm);
+        check("available: 512 crafts from a stock tool at 100 per tool: 6 tools", rows(TreeStats.available(stm)), "[tool 6]");
+        ChainMath.containerOps = null;
 
         if (failures > 0) {
             System.out.println(failures + " FAILURE(S)");
