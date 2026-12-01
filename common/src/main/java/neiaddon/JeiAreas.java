@@ -37,7 +37,7 @@ public final class JeiAreas {
 
     /** The item list column (grid and page buttons), or null. */
     public static Rect2i list() {
-        if (failedList || Calculator.runtime == null) return null;
+        if (failedList || Calculator.runtime == null || EmiCompat.tmrv()) return null;
         try {
             Object overlay = Calculator.runtime.getIngredientListOverlay();
             if (contentsField == null) {
@@ -59,7 +59,7 @@ public final class JeiAreas {
 
     /** JEI's lookup history list while it is shown, or null. */
     public static Rect2i history() {
-        if (failedHistory || Calculator.runtime == null) return null;
+        if (failedHistory || Calculator.runtime == null || EmiCompat.tmrv()) return null;
         try {
             Object history = shownHistory();
             return history == null ? null : rect(historyArea(history));
@@ -132,6 +132,20 @@ public final class JeiAreas {
             return Optional.ofNullable(m);
         })
             .orElse(null);
+    }
+
+    /** A method of one parameter (any type) with this name, declared on the class or a superclass, or null. */
+    static Method methodTaking(Class<?> type, String name) {
+        for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+            for (Method m : c.getDeclaredMethods()) {
+                if (m.getName()
+                    .equals(name) && m.getParameterCount() == 1) {
+                    m.setAccessible(true);
+                    return m;
+                }
+            }
+        }
+        return null;
     }
 
     private static Field cachedField(Class<?> type, String name) {

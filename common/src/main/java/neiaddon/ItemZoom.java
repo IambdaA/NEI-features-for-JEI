@@ -1,6 +1,8 @@
 package neiaddon;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import java.util.Optional;
+import mezz.jei.api.ingredients.ITypedIngredient;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -83,8 +85,7 @@ public final class ItemZoom {
         }
         if (McCompat.matches(HOLD, key)) holdDown = true;
         boolean in = McCompat.matches(ZOOM_IN, key);
-        if ((in || McCompat.matches(ZOOM_OUT, key)) && !CalcKeys.hoveredStack(s, AddonConfig.ZOOM_OVERLAYS_ONLY.get())
-            .isEmpty()) {
+        if ((in || McCompat.matches(ZOOM_OUT, key)) && !zoomed(s).isEmpty()) {
             int[] b = bounds(s);
             if (b != null) changeZoom(s, b, in ? 1 : -1);
             event.setCanceled(true);
@@ -129,6 +130,40 @@ public final class ItemZoom {
         return left <= (listShown ? Integer.MAX_VALUE : 0);
     }
 
+    /**
+     * The stack to zoom: the hovered item, else a fluid or another JEI ingredient (a Mekanism chemical) under the mouse as
+     * its carrier stack. With "overlays only" just JEI's item list counts for those, not recipe slots.
+     */
+    private static ItemStack zoomed(Screen s) {
+        boolean overlaysOnly = AddonConfig.ZOOM_OVERLAYS_ONLY.get();
+        ItemStack stack = CalcKeys.hoveredStack(s, overlaysOnly);
+        if (!stack.isEmpty() || !Calculator.available()) return stack;
+        try {
+            Optional<ITypedIngredient<?>> listed = Calculator.runtime.getIngredientListOverlay()
+                .getIngredientUnderMouse();
+            if (listed.isPresent()) {
+                JeiFluids.Hit fluid = JeiFluids.of(listed.get());
+                if (fluid != null) return fluid.carrier();
+                JeiIngredients.Hit other = JeiIngredients.of(listed.get());
+                return other != null ? other.carrier() : ItemStack.EMPTY;
+            }
+            // recipe slots are only looked at on JEI's recipe screen
+            if (overlaysOnly || !RecipeHearts.isRecipesScreen(s)) return ItemStack.EMPTY;
+            JeiFluids.Hit fluid = JeiFluids.underMouse();
+            if (fluid != null) return fluid.carrier();
+            JeiIngredients.Hit other = JeiIngredients.underMouse();
+            return other != null ? other.carrier() : ItemStack.EMPTY;
+        } catch (RuntimeException | LinkageError e) {
+            if (!lookupWarned) {
+                lookupWarned = true;
+                NeiAddon.LOGGER.warn("Item Zoom could not look up the JEI ingredient under the mouse", e);
+            }
+            return ItemStack.EMPTY;
+        }
+    }
+
+    private static boolean lookupWarned;
+
     private static boolean solid(ItemStack stack) {
         return stack.getItem() instanceof BlockItem item && item.getBlock()
             .defaultBlockState()
@@ -155,7 +190,7 @@ public final class ItemZoom {
     private static void draw(ScreenEvent.Render event) {
         Screen s = event.getScreen();
         if (!active(s) || !(AddonConfig.ZOOM_ENABLED.get() || holdDown)) return;
-        ItemStack stack = CalcKeys.hoveredStack(s, AddonConfig.ZOOM_OVERLAYS_ONLY.get());
+        ItemStack stack = zoomed(s);
         if (stack.isEmpty() || AddonConfig.ZOOM_ONLY_SOLID.get() && !solid(stack)) return;
         int[] b = bounds(s);
         if (b == null) return;
@@ -192,14 +227,19 @@ public final class ItemZoom {
         try {
             pose.translate(x, y);
             pose.scale(scale, scale);
-            g.renderFakeItem(stack, 0, 0);
+            // renderFakeItem lifts an item by ITEM_LIFT itself; JEI's picture of a fluid or chemical gets the same lift here
+            pose.pushMatrix();
+            pose.translateZ(ITEM_LIFT);
+            boolean drawn = FluidStacks.jeiPicture(g, stack, 0, 0);
+            pose.popMatrix();
+            if (!drawn) g.renderFakeItem(stack, 0, 0);
             // the name and the hint at the same depth, so the item list's icons don't cover them
             pose.identity();
             pose.translateZ(DEPTH);
             float centerX = x + size / 2;
             int textY = (int) (y + size) + 10;
             if (showName) {
-                String name = font.plainSubstrByWidth(stack.getHoverName()
+                String name = font.plainSubstrByWidth(FluidStacks.name(stack)
                     .getString(), avail);
                 g.drawString(font, name, (int) (centerX - font.width(name) / 2f), textY, 0xFF000000 | AddonConfig.ZOOM_NAME_COLOR.get(), true);
                 textY += font.lineHeight;

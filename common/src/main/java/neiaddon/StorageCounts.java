@@ -45,7 +45,8 @@ public final class StorageCounts {
      * terminal is open.
      */
     public static long count(ItemStack stack) {
-        if (stack.isEmpty()) return -1;
+        // a chemical is no item and no fluid of the network: no count (its carrier is a glass bottle)
+        if (stack.isEmpty() || FluidStacks.isIngredient(stack)) return -1;
         Screen s = McCompat.screen();
         if (s == null) return -1;
         Long rs2 = rs2Count(s, stack);
@@ -199,7 +200,7 @@ public final class StorageCounts {
     static String format(ItemStack stack, long amount) {
         String n = NumberFormat.getIntegerInstance()
             .format(amount);
-        return FluidStacks.isFluid(stack) ? n + " mB" : n;
+        return FluidStacks.isFluid(stack) || FluidStacks.isIngredient(stack) ? n + " mB" : n;
     }
 
     @SubscribeEvent(priority = EventPriority.LOW)

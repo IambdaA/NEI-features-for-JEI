@@ -45,6 +45,7 @@ public final class Calculator {
         Bees.reset();
         RecipeLookup.reset();
         CraftablesPanel.reset();
+        if (rt != null) JeiIngredientTips.install(rt);
     }
 
     public static boolean available() {

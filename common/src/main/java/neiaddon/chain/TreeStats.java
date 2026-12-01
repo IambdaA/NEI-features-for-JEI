@@ -84,14 +84,26 @@ public final class TreeStats {
     public static List<Row> inputs(ChainMath math) {
         final Map<String, Long> amounts = new LinkedHashMap<>();
         final Map<String, Object> payloads = new HashMap<>();
+        // a tool's crafts are summed over all its ingredients, then divided once (see toolCounts)
+        final Map<String, Long> toolCrafts = new LinkedHashMap<>();
         for (ChainItem item : math.recipeIngredients) {
-            final long amount = math.requiredAmount.containsKey(math.preferredItems.get(item)) ? 0
-                : math.requiredAmount.getOrDefault(item, item.amount());
+            if (math.requiredAmount.containsKey(math.preferredItems.get(item))) continue;
+            if (uses(item.item) > 0) {
+                if (item.amount() > 0) {
+                    toolCrafts.merge(item.item, item.amount(), Long::sum);
+                    // a placeholder: the tool row keeps the place of its first ingredient, toolCounts fills it in
+                    amounts.putIfAbsent(item.item, 0L);
+                    payloads.putIfAbsent(item.item, item.payload);
+                }
+                continue;
+            }
+            final long amount = math.requiredAmount.getOrDefault(item, item.amount());
             if (amount > 0) {
                 amounts.merge(item.item, amount, Long::sum);
                 payloads.putIfAbsent(item.item, item.payload);
             }
         }
+        toolCounts(toolCrafts, amounts);
         return merged(Kind.INGREDIENT_NEEDED, amounts, payloads);
     }
 
@@ -106,7 +118,30 @@ public final class TreeStats {
                 payloads.putIfAbsent(item.item, item.payload);
             }
         }
+        // not converted: ChainMath already counts a container item from stock in tools (its replacements), not crafts
         return merged(Kind.INGREDIENT_AVAILABLE, amounts, payloads);
+    }
+
+    /** How many crafts one fresh tool of this item id does; 0 when it is not a tool. */
+    private static long uses(String itemId) {
+        final ContainerOps ops = ChainMath.containerOps;
+        if (ops == null) return 0;
+        final Object stack = ops.stackOf(itemId);
+        return stack == null ? 0 : ops.usesPerTool(stack);
+    }
+
+    /**
+     * Tools to gather: the crafts of each tool (summed over the chain first), less the crafts the tools the player holds
+     * can still do, become the tools they wear out. The crafts come straight from the ingredients, never from the tool
+     * counts the tree nodes or the chain maths already made, so they are divided once.
+     */
+    private static void toolCounts(Map<String, Long> crafts, Map<String, Long> amounts) {
+        final ContainerOps ops = ChainMath.containerOps;
+        for (Map.Entry<String, Long> e : crafts.entrySet()) {
+            final long held = ops == null ? 0 : ops.toolCraftsHeld(e.getKey());
+            final long toGather = Math.max(0, e.getValue() - held);
+            amounts.put(e.getKey(), TreeMath.toolCount(toGather, uses(e.getKey())));
+        }
     }
 
     public static List<Row> outputs(ChainMath math) {
@@ -151,6 +186,8 @@ public final class TreeStats {
         final Map<String, long[]> stats = new LinkedHashMap<>();
         final Set<String> counted = new HashSet<>();
         for (ChainItem item : math.recipeResults) {
+            // a recipe whose results are all chanced plans no run, so it is no handler row
+            if (item.chanced) continue;
             // a recipe adds one result item per output, count it only once
             if (!counted.add(item.recipeId)) continue;
             final long[] s = stats.computeIfAbsent(handlerOf(item.recipeId), k -> new long[2]);

@@ -85,6 +85,22 @@ final class ContainerRules implements ContainerOps {
         return ((ItemStack) stack).copy();
     }
 
+    @Override
+    public long usesPerTool(Object stack) {
+        ItemStack tool = (ItemStack) stack;
+        if (!Tools.isTool(tool)) return 0;
+        ItemStack fresh = tool.copy();
+        fresh.setDamageValue(0);
+        int per = Tools.durabilityPerCraft(fresh);
+        if (per <= 0 || !fresh.isDamageableItem()) return Long.MAX_VALUE;
+        return Math.max(1, fresh.getMaxDamage() / per);
+    }
+
+    @Override
+    public long toolCraftsHeld(String itemId) {
+        return Tools.craftsInInventory(itemId);
+    }
+
     // ------------------------------------------------------------------ the one call that differs between versions
 
     /** What is left after using the stack once (the loader's crafting remainder), or null. */

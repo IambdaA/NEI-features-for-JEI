@@ -217,6 +217,30 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
         }
     }
 
+    /**
+     * The alternatives of the recipe slot under the point, read from the slot widgets of the group the point is in. Works for
+     * recipes without a heart (no shape, or not usable): their view is made here with no shape, which this never reads.
+     */
+    @Override
+    public List<RecipeShape.Alt> altsAt(Screen screen, int mouseX, int mouseY) {
+        if (broken) return List.of();
+        List<?> page = page(screen);
+        if (page == null) return List.of();
+        try {
+            for (Object group : page) {
+                if (!findGroupFields(group) || !(groupRecipe.get(group) instanceof EmiRecipe recipe)) continue;
+                EmiRecipeView view = new EmiRecipeView(recipe, null, (WidgetHolder) group);
+                view.moveTo(intOf(groupX, group), intOf(groupY, group));
+                if (!view.isMouseOver(mouseX, mouseY)) continue;
+                List<RecipeShape.Alt> alts = view.altsAt(mouseX, mouseY, false);
+                if (!alts.isEmpty()) return alts;
+            }
+        } catch (ReflectiveOperationException e) {
+            broke(e);
+        }
+        return List.of();
+    }
+
     /** The recipe groups of EMI's page (its internal list, read by reflection); null when that cannot be read (then no hearts). */
     private static List<?> page(Screen screen) {
         try {
@@ -265,11 +289,15 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
         if (!(recipeObject instanceof EmiRecipe recipe)) return NONE;
         try {
             RecipeShape shape = EmiBridge.shapeFor(recipe);
-            if (shape == null) return NONE;
+            if (shape == null) {
+                logNoHeart(recipe, "shapeFor returned null: " + EmiBridge.noShapeReason(recipe));
+                return NONE;
+            }
             WidgetHolder holder = (WidgetHolder) group;
             EmiRecipeView view = new EmiRecipeView(recipe, shape, holder);
             RecipeHearts.Controller heart = RecipeHearts.create(view);
             boolean hasHeart = heart != null && heart.shown();
+            if (heart != null && !hasHeart) logNoHeart(recipe, "usable() is false: " + heart.unusableReason());
             Widget emiDefault = defaultButtonOf(holder);
             boolean wrapped = hasHeart && wrapButtons(holder, heart);
             return new Entry(view, hasHeart ? heart : null, new Layout(holder), emiDefault, wrapped);
@@ -280,6 +308,16 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
             }
             return NONE;
         }
+    }
+
+    private static final int NO_HEART_LOG_CAP = 10;
+    private static final java.util.Set<Class<?>> loggedNoHeart = new java.util.HashSet<>();
+
+    /** One info line per recipe class (at most ten per session) for a recipe that gets no heart, and why. */
+    private static void logNoHeart(EmiRecipe recipe, String why) {
+        if (loggedNoHeart.size() >= NO_HEART_LOG_CAP || !loggedNoHeart.add(recipe.getClass())) return;
+        NeiAddon.LOGGER.info("No favorite heart for EMI recipe {} (class {}): {}", recipe.getId(), recipe.getClass()
+            .getName(), why);
     }
 
     private static int intOf(Field field, Object group) throws ReflectiveOperationException {

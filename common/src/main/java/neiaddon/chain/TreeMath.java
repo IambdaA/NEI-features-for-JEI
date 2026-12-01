@@ -50,6 +50,15 @@ public class TreeMath extends ChainMath {
         super(chainItems, collapsedRecipes);
     }
 
+    /** Tool nodes and how many crafts one tool does; their crafts become tools after the merges (see refresh). */
+    private final Map<TreeSlot, Long> toolUsesOf = new HashMap<>();
+
+    /** Tools needed for some crafts: the crafts are summed first, then divided (at least 1 when there are any). */
+    public static long toolCount(long crafts, long uses) {
+        if (crafts <= 0 || uses <= 0) return crafts;
+        return (crafts - 1) / uses + 1;
+    }
+
     private TreeSlot peek() {
         return parentStack.isEmpty() ? null : parentStack.get(parentStack.size() - 1);
     }
@@ -84,7 +93,14 @@ public class TreeMath extends ChainMath {
         this.childrenByKey.clear();
         this.parentStack.clear();
         this.lastItem = null;
-        return super.refresh();
+        this.toolUsesOf.clear();
+        final ChainMath done = super.refresh();
+        // the merges are done: the crafts of each tool node become the tools they wear out. A tool under two parents
+        // shows each node's own count, so the Ingredients total (crafts summed first) can be lower; that is accepted.
+        for (Map.Entry<TreeSlot, Long> e : this.toolUsesOf.entrySet()) {
+            e.getKey().toTools(e.getValue());
+        }
+        return done;
     }
 
     @Override
@@ -115,6 +131,7 @@ public class TreeMath extends ChainMath {
             final ContainerOps ops = containerOps;
             boolean isContainerItem = false;
             final Object stack = ops != null ? ops.stackOf(prefItem != null ? prefItem : ingrItem) : null;
+            long toolUses = 0;
 
             if (stack != null) {
                 // NEI's ItemTreeSlot.isContainerItem: the item comes back as itself (a tool)
@@ -123,7 +140,10 @@ public class TreeMath extends ChainMath {
                     isContainerItem = back != null && ops.sameItem(stack, back);
                 }
 
-                if (prefItem != null && hasContainerItem(stack)) {
+                // a tool is counted in tools once the merges are done (refresh), not per craft here
+                toolUses = isContainerItem ? ops.usesPerTool(stack) : 0;
+
+                if (toolUses <= 0 && prefItem != null && hasContainerItem(stack)) {
                     if (requestedAmount > 1) {
                         final long requestedSteps = getToolsContainerItems(ops.copy(stack), requestedAmount).leftSteps;
                         requestedAmount = (long) Math
@@ -144,12 +164,14 @@ public class TreeMath extends ChainMath {
                 : null;
             if (known != null) {
                 known.addOutput(ingrItem, prefItem, 0, requestedAmount, produced, containerAmount, isContainerItem);
+                if (toolUses > 0) this.toolUsesOf.put(known, toolUses);
                 this.lastItem = known;
                 return;
             }
 
             final TreeSlot slot = new TreeSlot(ingrItem, 0, requestedAmount, produced, containerAmount, prefItem, isContainerItem);
             addMissingResults(slot, prefItem);
+            if (toolUses > 0) this.toolUsesOf.put(slot, toolUses);
             this.items.add(slot);
             this.parentOf.put(slot, parent);
             this.childrenOf.computeIfAbsent(parent, k -> new ArrayList<>())

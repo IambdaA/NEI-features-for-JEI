@@ -29,6 +29,29 @@ base {
 // Mojang ships Java 21 to end users in 1.21.1, so mods should target Java 21.
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
+// Test driver (src/smoketest + ../common/src/smoketest): its own jar for test copies of Prism instances, never part of the
+// published mod. ./gradlew :fabric:remapSmoketestJar -> fabric/build/libs/neiaddon-smoketest-fabric-<mc>-<version>.jar
+sourceSets {
+    smoketest {
+        java.srcDir '../common/src/smoketest/java'
+        resources.srcDir '../common/src/smoketest/resources' // its mixin config (neiaddon_smoketest.mixins.json)
+        compileClasspath += main.compileClasspath
+        runtimeClasspath += main.runtimeClasspath
+    }
+}
+def smoketestJar = tasks.register('smoketestJar', Jar) {
+    from sourceSets.smoketest.output
+    archiveBaseName = "${mod_id}-smoketest-fabric-${minecraft_version}"
+    archiveClassifier = 'dev'
+    destinationDirectory = layout.buildDirectory.dir('devlibs')
+}
+tasks.register('remapSmoketestJar', net.fabricmc.loom.task.RemapJarTask) {
+    dependsOn smoketestJar
+    inputFile = smoketestJar.flatMap { it.archiveFile }
+    archiveBaseName = "${mod_id}-smoketest-fabric-${minecraft_version}"
+    archiveClassifier = ''
+}
+
 dependencies {
     minecraft "com.mojang:minecraft:${minecraft_version}"
     // the shared code is written with Mojang's names, so Fabric uses them too
