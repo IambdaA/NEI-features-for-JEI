@@ -52,10 +52,25 @@ public final class FluidStacks {
         return fluidIdOf(stack) != null;
     }
 
-    /** A stack counted in millibuckets: a carrier of a real fluid, or an item that stands for one (NTM - Continuum). */
+    /** An id of another JEI ingredient type (a Mekanism chemical), see {@link JeiIngredients}. */
+    public static boolean isIngredientId(String id) {
+        return JeiIngredients.isId(id);
+    }
+
+    /** A carrier stack of another JEI ingredient type. */
+    public static boolean isIngredient(ItemStack stack) {
+        return JeiIngredients.idOf(stack) != null;
+    }
+
+    /** A fluid id or an id of another JEI ingredient: what has no item behind it. */
+    public static boolean isNonItemId(String id) {
+        return isFluidId(id) || isIngredientId(id);
+    }
+
+    /** A stack counted in millibuckets: a carrier of a real fluid or other JEI ingredient, or an item that stands for one (NTM - Continuum). */
     public static boolean isMilli(ItemStack stack) {
         if (stack.isEmpty()) return false;
-        return isFluid(stack) || StackIds.anyMilli() && StackIds.isMilli(RecipeData.idOf(stack));
+        return isFluid(stack) || isIngredient(stack) || StackIds.anyMilli() && StackIds.isMilli(RecipeData.idOf(stack));
     }
 
     /** An amount of fluid as short text: {@code 500mB}, then buckets ({@code 12.5B}, {@code 10kB}) once it gets long. */
@@ -121,7 +136,7 @@ public final class FluidStacks {
     /** The item id string used everywhere in the model: {@code fluid:ns:path}. */
     public static String itemIdOf(ItemStack stack) {
         String id = fluidIdOf(stack);
-        return id == null ? null : PREFIX + id;
+        return id == null ? JeiIngredients.idOf(stack) : PREFIX + id;
     }
 
     public static ItemStack carrier(ResourceLocation fluidId) {
@@ -144,6 +159,7 @@ public final class FluidStacks {
                     .isEmpty()) return ItemStack.EMPTY;
                 return carrier(fluid);
             }
+            if (isIngredientId(id)) return JeiIngredients.stackOf(id);
             return StackIds.parse(id);
         } catch (RuntimeException e) {
             return ItemStack.EMPTY;
@@ -171,20 +187,41 @@ public final class FluidStacks {
 
     public static void reset() {
         drawables.clear();
+        JeiIngredients.reset();
         StackIds.reset();
     }
 
     /** {@code g.renderFakeItem(stack, x, y)}, or the fluid's picture (as JEI draws it in its list) for a carrier stack. */
     public static void item(GuiGraphics g, ItemStack stack, int x, int y) {
+        if (!jeiPicture(g, stack, x, y)) g.renderFakeItem(stack, x, y);
+    }
+
+    /**
+     * Draws JEI's picture of a fluid or other ingredient carrier and returns true; false (nothing drawn) for an item or when
+     * JEI has no picture for it. A failed picture is remembered, so it is not rebuilt every frame.
+     */
+    private static boolean drawWarned;
+
+    public static boolean jeiPicture(GuiGraphics g, ItemStack stack, int x, int y) {
         String id = fluidIdOf(stack);
         if (id != null && Calculator.available()) {
-            IDrawable d = drawables.computeIfAbsent(id, FluidStacks::makeDrawable);
-            if (d != null) {
+            if (!drawables.containsKey(id)) drawables.put(id, makeDrawable(id));
+            IDrawable d = drawables.get(id);
+            if (d == null) return false;
+            try {
                 d.draw(g, x, y);
-                return;
+                return true;
+            } catch (RuntimeException | LinkageError e) {
+                // never again for this fluid: the item picture is drawn instead
+                drawables.put(id, null);
+                if (!drawWarned) {
+                    drawWarned = true;
+                    NeiAddon.LOGGER.warn("Could not draw fluid {}; fluids that fail are drawn as items", id, e);
+                }
+                return false;
             }
         }
-        g.renderFakeItem(stack, x, y);
+        return isIngredient(stack) && JeiIngredients.draw(g, stack, x, y);
     }
 
     private static IDrawable makeDrawable(String id) {
@@ -195,7 +232,7 @@ public final class FluidStacks {
                 .orElse(null);
             if (fluid == null) return null;
             return drawable(helpers.getPlatformFluidHelper(), helpers.getGuiHelper(), fluid);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             return null;
         }
     }
@@ -221,6 +258,7 @@ public final class FluidStacks {
                 // falls back to the stored name
             }
         }
+        if (isIngredient(stack)) return JeiIngredients.name(stack);
         return stack.getHoverName();
     }
 
@@ -247,6 +285,10 @@ public final class FluidStacks {
             } catch (RuntimeException e) {
                 NeiAddon.LOGGER.debug("Could not build the tooltip of fluid {}", id, e);
             }
+        }
+        if (isIngredient(stack)) {
+            List<Component> shown = JeiIngredients.tooltip(stack, milliBuckets, flag);
+            if (shown != null) return shown;
         }
         List<Component> lines = stack.getTooltipLines(context, player, flag);
         if (milliBuckets > 0 && StackIds.anyMilli() && isMilli(stack)) {
@@ -275,6 +317,7 @@ public final class FluidStacks {
         String id = fluidIdOf(stack);
         if (id != null) return ResourceLocation.parse(id)
             .getNamespace();
+        if (isIngredient(stack)) return JeiIngredients.namespaceOf(stack);
         return BuiltInRegistries.ITEM.getKey(stack.getItem())
             .getNamespace();
     }
@@ -289,6 +332,10 @@ public final class FluidStacks {
                 .orElse(null);
             if (fluid != null) return fluidFocus(helpers.getPlatformFluidHelper(), helpers.getFocusFactory(), role, fluid);
         }
+        if (isIngredient(stack)) {
+            IFocus<?> other = JeiIngredients.focus(rt, role, stack);
+            if (other != null) return other;
+        }
         return helpers.getFocusFactory()
             .createFocus(role, VanillaTypes.ITEM_STACK, stack);
     }
@@ -300,6 +347,6 @@ public final class FluidStacks {
 
     /** Whether this id can be handled by the item-only features (autocraft, pull, chat links of items). */
     public static boolean usable(String id) {
-        return !isFluidId(id);
+        return !isNonItemId(id);
     }
 }

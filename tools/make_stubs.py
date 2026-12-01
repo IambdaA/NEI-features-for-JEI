@@ -66,7 +66,20 @@ public interface Component extends FormattedText {
   static Component empty() { return new Impl(""); }
   default Component append(Component c) { return this; }
   static Component translatable(String s, Object... a) { return new Impl(s); }
+  default ComponentContents getContents() { return null; }
+  default java.util.List<Component> getSiblings() { return java.util.List.of(); }
   class Impl implements Component { String s; Impl(String s) { this.s = s; } public String getString() { return s; } }
+}
+""")
+f("net/minecraft/network/chat/ComponentContents.java", """package net.minecraft.network.chat;
+public interface ComponentContents {}
+""")
+f("net/minecraft/network/chat/contents/TranslatableContents.java", """package net.minecraft.network.chat.contents;
+public class TranslatableContents implements net.minecraft.network.chat.ComponentContents {
+  private final String key; private final Object[] args;
+  public TranslatableContents(String key, Object... args) { this.key = key; this.args = args; }
+  public String getKey() { return key; }
+  public Object[] getArgs() { return args; }
 }
 """)
 f("net/minecraft/resources/Identifier.java", """package net.minecraft.resources;

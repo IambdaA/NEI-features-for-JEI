@@ -20,10 +20,12 @@ public final class NeiAddonNeoForgeClient {
     public NeiAddonNeoForgeClient(IEventBus modBus, ModContainer container) {
         NeiAddon.initClient(new NeoClientPlatform());
         modBus.addListener(NeiAddonNeoForgeClient::registerKeys);
-        // the delete prompt holds back JEI's tooltip of the ingredient under it (see HeldItemDelete)
+        // the delete prompt holds back JEI's tooltip of the ingredient under it (see HeldItemDelete); tooltips under the
+        // open ingredient list are held back too (see IngredientDirectory)
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
             (net.neoforged.neoforge.client.event.RenderTooltipEvent.Pre event) -> {
-                if (neiaddon.HeldItemDelete.hideTooltip()) event.setCanceled(true);
+                if (neiaddon.HeldItemDelete.hideTooltip() || neiaddon.IngredientDirectory.hideTooltip(event.getFont(), event.getComponents(), event.getX(),
+                    event.getY(), event.getTooltipPositioner())) event.setCanceled(true);
             });
         modBus.addListener(NeiAddonNeoForgeClient::registerLayers);
         NeoEvents.install();

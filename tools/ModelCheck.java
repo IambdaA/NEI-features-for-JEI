@@ -7,9 +7,11 @@ import java.util.List;
 import neiaddon.AddonConfig;
 import neiaddon.Bookmarks;
 import neiaddon.Favorites;
+import neiaddon.GtChance;
 import neiaddon.RecipeData;
 import neiaddon.RecipeLookup;
 import neiaddon.RecipeShape;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import neiaddon.RecipeTree;
 import neiaddon.TagDefaults;
 import neiaddon.chain.ChainDetails;
@@ -146,7 +148,58 @@ public class ModelCheck {
             new RecipeShape.Slot[] { slot("a", 1), slot("b", 2) },
             new RecipeShape.Slot[] { slot("x", 1) });
         expect("only hovered result", 1, two.toData("b").results.size());
+
+        // ---- GregTech chanced outputs: grouping by id and amount (GtChance.resolve, pure logic)
+        System.out.println("--- GregTech chance grouping");
+        expect("only guaranteed", List.of(false, false),
+            GtChance.resolve(List.of(new GtChance.Entry("a", 1, false)),
+                List.of(new GtChance.Want("a", 1), new GtChance.Want("a", 1))).flags());
+        expect("only chanced", List.of(true, true),
+            GtChance.resolve(List.of(new GtChance.Entry("a", 1, true)),
+                List.of(new GtChance.Want("a", 1), new GtChance.Want("a", 1))).flags());
+        GtChance.Resolution mixed = GtChance.resolve(
+            List.of(new GtChance.Entry("a", 1, false), new GtChance.Entry("a", 2, true)),
+            List.of(new GtChance.Want("a", 1), new GtChance.Want("a", 2)));
+        expect("mixed resolved by amount", List.of(false, true), mixed.flags());
+        expect("mixed resolved: no ambiguity", List.of(), mixed.ambiguous());
+        expect("mixed, one slot of the chanced amount", List.of(true),
+            GtChance.resolve(List.of(new GtChance.Entry("a", 1, false), new GtChance.Entry("a", 2, true)),
+                List.of(new GtChance.Want("a", 2))).flags());
+        GtChance.Resolution amb = GtChance.resolve(
+            List.of(new GtChance.Entry("a", 1, false), new GtChance.Entry("a", 1, true)),
+            List.of(new GtChance.Want("a", 1), new GtChance.Want("a", 1)));
+        expect("mixed ambiguous: all chanced", List.of(true, true), amb.flags());
+        expect("mixed ambiguous: reported", List.of("a"), amb.ambiguous());
+        GtChance.Resolution noSlot = GtChance.resolve(
+            List.of(new GtChance.Entry("a", 1, false), new GtChance.Entry("a", 2, true)),
+            List.of(new GtChance.Want("a", 1), new GtChance.Want("b", 1)));
+        expect("GT output without a slot does not take another slot's match", java.util.Arrays.asList(false, null),
+            noSlot.flags());
+        expect("two slots of the chanced amount share one output: all chanced", List.of(true, true),
+            GtChance.resolve(List.of(new GtChance.Entry("a", 1, false), new GtChance.Entry("a", 2, true)),
+                List.of(new GtChance.Want("a", 2), new GtChance.Want("a", 2))).flags());
         expect("all results", 2, two.toData(null).results.size());
+        // L13: a chanced output is its own part; it does not merge with a guaranteed output of the same item
+        RecipeShape chanced = shape(
+            "t|chanced",
+            new RecipeShape.Slot[] { slot("iron", 1), slot("iron", 1) },
+            new RecipeShape.Slot[] { slot("rail", 1) });
+        chanced.outputs.get(1).chanced = true;
+        RecipeData cd = chanced.toData(null);
+        expect("guaranteed and chanced iron stay apart", 2, cd.results.size());
+        expect("guaranteed iron factor", 1L, cd.results.get(0).factor);
+        expect("guaranteed iron not chanced", false, cd.results.get(0).chanced);
+        expect("chanced iron is chanced", true, cd.results.get(1).chanced);
+        expect("chanced iron factor", 1L, cd.results.get(1).factor);
+        expect("chanced row plans no amount", 0L, Bookmarks.plannedAmount(true, 1, 3));
+        expect("guaranteed row plans factor x runs", 6L, Bookmarks.plannedAmount(false, 2, 3));
+        // L13: the chance lines of JEI's tooltips (RecipeShape.chanceKey)
+        expect("create chance line", true, RecipeShape.chanceKey(new TranslatableContents("create.recipe.processing.chance", 25)));
+        expect("generic chance under 100", true, RecipeShape.chanceKey(new TranslatableContents("mod.drop_chance", "40")));
+        expect("generic chance at 100", false, RecipeShape.chanceKey(new TranslatableContents("mod.drop_chance", 100)));
+        expect("chance not consumed (_nc)", false, RecipeShape.chanceKey(new TranslatableContents("gtceu.gui.content.chance_nc", 50)));
+        expect("miner weight", false, RecipeShape.chanceKey(new TranslatableContents("occultism.jei.miner.chance", 10)));
+        expect("key without chance", false, RecipeShape.chanceKey(new TranslatableContents("mod.tooltip.speed", 50)));
 
         // ---- section 4: favorites + tree
         System.out.println("--- favorites and tree");
@@ -408,6 +461,172 @@ public class ModelCheck {
         expect("the default survives the reload", "mystic:cobblestone", TagDefaults.defaultFor(planks));
         expect("a line with an invalid id ignored", null == TagDefaults.defaultFor(List.of("zz1", "zz2")), true);
         expect("a line without a tab ignored", null == TagDefaults.defaultFor(List.of("q1", "q2")), true);
+
+        // ---- merged pick (#39): two slots of one recipe that took the same item are one group entry whose options
+        // are the union of both slots'; a rebuild with that entry gives the pick to both slots. The items have no favorite,
+        // so the first slot's pick does not mark the item as seen for the second slot.
+        System.out.println("--- merged pick");
+        resetTagDefaults();
+        RecipeShape sheet = shape(
+            "m|sheet",
+            new RecipeShape.Slot[] { slot("gate", 1) },
+            new RecipeShape.Slot[] { slot("wood_a", 4, "wood_b", 4), slot("wood_a", 4, "wood_b", 4) });
+        RecipeShape taken = sheet.copy();
+        for (RecipeShape.Slot s : taken.inputs) {
+            s.active = 1;
+            s.picked = true;
+        }
+        int mgid = Bookmarks.addGroup(List.of(taken.toData(null)), true, true);
+        Bookmarks.Page mpage = Bookmarks.page();
+        List<Bookmarks.Entry> mpicks = Bookmarks.slotPicks(mpage, mgid);
+        RecipeShape mfresh = sheet.copy();
+        RecipeTree.build(mfresh, AddonConfig.FAVORITES_DEPTH.get(), mpicks);
+        expect("merged pick: first slot", "wood_b", mfresh.inputs.get(0).alts.get(mfresh.inputs.get(0).active).id());
+        expect("merged pick: second slot", "wood_b", mfresh.inputs.get(1).alts.get(mfresh.inputs.get(1).active).id());
+
+        // ---- a chooser pick (#39) leaves the saved group as it is; the tree input leaves out the sub-recipe rows of the
+        // item it replaced. The top recipe and the new pick stay.
+        System.out.println("--- stale sub-recipe rows");
+        RecipeShape top = shape(
+            "m|top",
+            new RecipeShape.Slot[] { slot("gate", 1) },
+            new RecipeShape.Slot[] { slot("plank_a", 4, "plank_b", 4) });
+        RecipeData topRow = top.toData(null);
+        RecipeData subRow = planksA.toData(null);
+        int stgid = Bookmarks.addGroup(List.of(topRow, subRow), true, true);
+        Bookmarks.Page spage = Bookmarks.page();
+        Bookmarks.Entry slotEntry = find(spage, "m|top", "plank_a", ChainItem.Type.INGREDIENT.toInt());
+        expect("chooser pick applied", true, Bookmarks.setOptionForNode(spage, stgid, slotEntry, "plank_b"));
+        expect("the replaced item is noted", "[plank_a]", Bookmarks.replacedItems(spage, stgid).toString());
+        expect("saved group unchanged: sub-recipe rows kept", 2L,
+            spage.entries.stream().filter(e -> e.groupId == stgid && "t|plank_a".equals(e.recipeId)).count());
+        expect("stale recipes", "[t|plank_a]", Bookmarks.staleSubRecipes(spage, stgid).toString());
+        expect("tree input leaves out the stale rows", 0L,
+            Bookmarks.treeChainItems(spage, stgid).stream().filter(c -> "t|plank_a".equals(c.recipeId)).count());
+        expect("tree input keeps the top recipe", 2L,
+            Bookmarks.treeChainItems(spage, stgid).stream().filter(c -> "m|top".equals(c.recipeId)).count());
+        expect("tree input has the new pick", true,
+            Bookmarks.treeChainItems(spage, stgid).stream().anyMatch(c -> "plank_b".equals(c.item) && "m|top".equals(c.recipeId)));
+        // a reopened tree has no screen state: the exclusion comes from the page's session map
+        expect("exclusion survives a reopen (a new tree input call)", 0L,
+            Bookmarks.treeChainItems(spage, stgid).stream().filter(c -> "t|plank_a".equals(c.recipeId)).count());
+        // a T-refresh rebuilds the group's rows: the replaced items are forgotten, so the sub-recipe rows show again
+        // when the group has them (the refreshed rows here: the top with the picked plank_b, and the sub-recipe)
+        RecipeShape topPicked = top.copy();
+        topPicked.inputs.get(0).active = 1;
+        topPicked.inputs.get(0).picked = true;
+        Bookmarks.replaceGroup(spage, stgid, List.of(topPicked.toData(null), planksA.toData(null)));
+        expect("T-refresh forgets the replaced items", "[]", Bookmarks.replacedItems(spage, stgid).toString());
+        expect("after the T-refresh the sub-recipe rows are in the tree input", 2L,
+            Bookmarks.treeChainItems(spage, stgid).stream().filter(c -> "t|plank_a".equals(c.recipeId)).count());
+
+        // ---- the top recipe is never stale, even when it makes a replaced item (#39): "other" takes plank_a, the
+        // top recipe makes plank_a, and the pick moves "other" from plank_a to plank_b
+        System.out.println("--- top recipe making a replaced item");
+        RecipeShape plankMaker = shape(
+            "m|plankmaker",
+            new RecipeShape.Slot[] { slot("plank_a", 4) },
+            new RecipeShape.Slot[] { slot("log", 1) });
+        RecipeShape other = shape(
+            "m|other",
+            new RecipeShape.Slot[] { slot("gate", 1) },
+            new RecipeShape.Slot[] { slot("plank_a", 4, "plank_b", 4) });
+        int tgid = Bookmarks.addGroup(List.of(plankMaker.toData(null), other.toData(null)), true, true);
+        Bookmarks.Page tpage = Bookmarks.page();
+        Bookmarks.Entry otherEntry = find(tpage, "m|other", "plank_a", ChainItem.Type.INGREDIENT.toInt());
+        expect("pick on the other recipe applied", true, Bookmarks.setOptionForNode(tpage, tgid, otherEntry, "plank_b"));
+        expect("top recipe that makes the replaced item is not stale", "[]",
+            Bookmarks.staleSubRecipes(tpage, tgid).toString());
+
+        // ---- a node pick changes that node only: "left" and "right" both take any plank; picking plank_b on "left"
+        // leaves "right" on plank_a, and the plank_a sub-recipe stays in the tree since "right" still takes it
+        System.out.println("--- node pick, one node only");
+        RecipeShape pairTop = shape(
+            "m|pairtop",
+            new RecipeShape.Slot[] { slot("pair", 1) },
+            new RecipeShape.Slot[] { slot("left_part", 1), slot("right_part", 1) });
+        RecipeShape left = shape(
+            "m|left",
+            new RecipeShape.Slot[] { slot("left_part", 1) },
+            new RecipeShape.Slot[] { slot("plank_a", 4, "plank_b", 4) });
+        RecipeShape right = shape(
+            "m|right",
+            new RecipeShape.Slot[] { slot("right_part", 1) },
+            new RecipeShape.Slot[] { slot("plank_a", 4, "plank_b", 4) });
+        int ngid = Bookmarks.addGroup(List.of(pairTop.toData(null), left.toData(null), right.toData(null),
+            planksA.toData(null)), true, true);
+        Bookmarks.Page npage = Bookmarks.page();
+        Bookmarks.Entry leftEntry = find(npage, "m|left", "plank_a", ChainItem.Type.INGREDIENT.toInt());
+        expect("node pick applied", true, Bookmarks.setOptionForNode(npage, ngid, leftEntry, "plank_b"));
+        expect("picked node takes plank_b", "plank_b", leftEntry.itemId());
+        expect("other node keeps plank_a", true, npage.entries.stream().anyMatch(e -> "m|right".equals(e.recipeId)
+            && "plank_a".equals(e.itemId()) && e.type == ChainItem.Type.INGREDIENT));
+        expect("plank_a sub-recipe still used, not stale", "[]", Bookmarks.staleSubRecipes(npage, ngid).toString());
+
+        // ---- a merged pick with no exact match (#39): slots {sx_a,sx_b} and {sx_b,sx_c} both took sx_b; the pick's
+        // options are {sx_a,sx_b,sx_c}, which no slot has, so it serves both slots through the subset pass
+        System.out.println("--- merged pick, subset only");
+        RecipeShape subsetTop = shape(
+            "m|subset",
+            new RecipeShape.Slot[] { slot("gate", 1) },
+            new RecipeShape.Slot[] { slot("sx_a", 1, "sx_b", 1), slot("sx_c", 1, "sx_b", 1) });
+        RecipeShape subsetTaken = subsetTop.copy();
+        for (RecipeShape.Slot s : subsetTaken.inputs) {
+            s.active = s.indexOf("sx_b");
+            s.picked = true;
+        }
+        int sbgid = Bookmarks.addGroup(List.of(subsetTaken.toData(null)), true, true);
+        List<Bookmarks.Entry> sbpicks = Bookmarks.slotPicks(Bookmarks.page(), sbgid);
+        RecipeShape sbfresh = subsetTop.copy();
+        RecipeTree.build(sbfresh, AddonConfig.FAVORITES_DEPTH.get(), sbpicks);
+        expect("subset-only merged pick: first slot", "sx_b",
+            sbfresh.inputs.get(0).alts.get(sbfresh.inputs.get(0).active).id());
+        expect("subset-only merged pick: second slot", "sx_b",
+            sbfresh.inputs.get(1).alts.get(sbfresh.inputs.get(1).active).id());
+
+        // ---- a plain pick (#39) serves only its own slot: slot A {oak,birch,spruce} picked birch; slot B {oak,birch},
+        // unpicked, stays on its default. The guard for the subset pass: the birch pick must not reach slot B.
+        System.out.println("--- plain pick");
+        resetTagDefaults();
+        RecipeShape oaks = shape(
+            "p|oaks",
+            new RecipeShape.Slot[] { slot("gate", 1) },
+            new RecipeShape.Slot[] { slot("oak", 1, "birch", 1, "spruce", 1), slot("oak", 1, "birch", 1) });
+        RecipeShape oakPick = oaks.copy();
+        oakPick.inputs.get(0).active = 1;
+        oakPick.inputs.get(0).picked = true;
+        Bookmarks.addGroup(List.of(oakPick.toData(null)), true, true);
+        Bookmarks.Page opage = Bookmarks.page();
+        List<Bookmarks.Entry> oakPicks = new ArrayList<>();
+        oakPicks.add(find(opage, "p|oaks", "birch", ChainItem.Type.INGREDIENT.toInt()));
+        RecipeShape ofresh = oaks.copy();
+        RecipeTree.build(ofresh, AddonConfig.FAVORITES_DEPTH.get(), oakPicks);
+        expect("plain pick: slot A keeps birch", "birch",
+            ofresh.inputs.get(0).alts.get(ofresh.inputs.get(0).active).id());
+        expect("plain pick: slot B stays on its default", "oak",
+            ofresh.inputs.get(1).alts.get(ofresh.inputs.get(1).active).id());
+
+        // ---- L13: the "c" column; a line without it (files from older versions) loads as not chanced
+        System.out.println("--- chanced column");
+        resetBookmarks();
+        // the group header lines of the round trip above, then two recipes written by hand (one old, one with "c")
+        List<String> cLines = new ArrayList<>(after);
+        cLines.add("item\tiron\t2\t1\t1\tt|old\t1\t");
+        cLines.add("item\tgold\t1\t1\t2\tt|old\t1\t");
+        cLines.add("item\tiron\t2\t1\t1\tt|new\t1\t\tc");
+        cLines.add("item\tgold\t1\t1\t2\tt|new\t1\t");
+        Files.write(cfg.resolve("bookmarks.txt"), cLines);
+        resetBookmarks();
+        Bookmarks.ensureLoaded();
+        List<Bookmarks.Entry> loadedC = Bookmarks.page().entries;
+        for (Bookmarks.Entry e : loadedC) {
+            if ("t|old".equals(e.recipeId)) expect("line without c is not chanced", false, e.chanced);
+            if ("t|new".equals(e.recipeId)) expect("line with c is chanced", true, e.chanced);
+        }
+        Bookmarks.save();
+        List<String> savedC = Files.readAllLines(cfg.resolve("bookmarks.txt"));
+        expect("chanced line saved with c", 1L, savedC.stream().filter(l -> l.endsWith("\tc")).count());
+        expect("chanced line keeps its recipe", true, savedC.stream().anyMatch(l -> l.contains("\tt|new\t") && l.endsWith("\tc")));
 
         if (failures > 0) {
             System.out.println(failures + " FAILURE(S)");

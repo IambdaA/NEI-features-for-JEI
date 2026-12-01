@@ -41,6 +41,7 @@ import neiaddon.event.SubscribeEvent;
 public final class JeiBookmarks {
 
     private static boolean failed;
+    private static boolean tmrvLogged;
     private static Object seenRuntime;
     private static Object list;
     private static Field backing;
@@ -66,6 +67,15 @@ public final class JeiBookmarks {
 
     private static void pollNow() {
         if (failed || !AddonConfig.BM_JEI_BOOKMARKS.get() || Calculator.runtime == null) return;
+        if (EmiCompat.tmrv()) {
+            // TooManyRecipeViewers has no JEI bookmark list to search for
+            failed = true;
+            if (!tmrvLogged) {
+                tmrvLogged = true;
+                NeiAddon.LOGGER.info("TooManyRecipeViewers: JEI's bookmark list isn't there; the bookmark panel works on its own");
+            }
+            return;
+        }
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) return;
         try {
@@ -213,8 +223,14 @@ public final class JeiBookmarks {
             if (Bees.idOf(shown.getIngredient()) != null) return false;
             // a fluid: one bucket of it, as the bookmark key itself gives
             JeiFluids.Hit fluid = JeiFluids.of(shown);
-            if (fluid == null) return false;
-            Bookmarks.toggle(fluid.carrier(), 1000);
+            if (fluid != null) {
+                Bookmarks.toggle(fluid.carrier(), 1000);
+                return true;
+            }
+            // any other JEI ingredient type (a Mekanism chemical): one bucket of it, as the bookmark key gives
+            JeiIngredients.Hit other = JeiIngredients.of(shown);
+            if (other == null) return false;
+            Bookmarks.toggle(other.carrier(), 1000);
             return true;
         }
         Bookmarks.toggle(stack.get(), 1);
@@ -267,7 +283,8 @@ public final class JeiBookmarks {
         if (data.isEmpty() || data.results.isEmpty()) return false;
         // like JEI's own list: the recipe's result as an item that remembers the recipe (an icon of the recipe type on it, the
         // recipe in its tooltip on Shift). The button toggles: pressing it for a recipe the panel has takes it out again
-        ItemStack result = data.results.get(0).stack;
+        // the first result that is not chanced (a chanced one may not drop), see RecipeData#lead
+        ItemStack result = data.lead().stack;
         Bookmarks.Page page = Bookmarks.page();
         Calculator.StackKey key = new Calculator.StackKey(result);
         for (Bookmarks.Entry e : new ArrayList<>(page.entries)) {

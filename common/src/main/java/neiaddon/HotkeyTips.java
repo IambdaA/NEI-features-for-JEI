@@ -167,6 +167,30 @@ public final class HotkeyTips {
     }
 
     /**
+     * Keys that work on another JEI ingredient (a Mekanism chemical) of JEI's list: the item keys without what needs an
+     * item (giving it, pulling it, the item group, item tags). A click shows its recipes, even in cheat mode.
+     */
+    public static Map<String, String> ingredientKeys(ItemStack carrier) {
+        Map<String, String> k = ingredientListKeys(carrier);
+        k.values()
+            .removeIf(
+                v -> v.startsWith("Give") || v.equals("Pull Items") || v.equals("Open/Close Item Group") || v.equals("Copy Item Tags")
+                    // these keys read an item stack under the mouse, and a chemical in JEI's list has none
+                    || v.equals("Send Item to Chat") || v.equals("Add Bookmark with Recipe & Count")
+                    || v.equals("Add Bookmark with Recipe") || v.equals("Save Recipe Tree") || v.equals("Send Recipe to Chat")
+                    || v.startsWith("Craft"));
+        k.remove("SHIFT + LMB");
+        k.remove("SHIFT + RMB");
+        k.put("LMB", "Recipes to make this");
+        k.put("RMB", "Recipes that use this");
+        k.replaceAll((key, v) -> v.replace("Recipe to make this item", "Recipes to make this")
+            .replace("Recipes that use this item", "Recipes that use this")
+            .replace("Copy Item Name", "Copy Name")
+            .replace("Copy Item ID", "Copy ID"));
+        return k;
+    }
+
+    /**
      * In cheat mode (JEI's or this addon's) a click on an item gives it instead of showing recipes (outside JEI's recipe
      * screen): left click the Stack Controls amount (a bookmark: its own amount), right click one; Shift + click on JEI's
      * list still shows recipes / uses. With EMI installed the give is Ctrl + click instead (EMI's own clicks show recipes), in

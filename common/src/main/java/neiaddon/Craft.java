@@ -9,11 +9,10 @@ import net.minecraft.resources.ResourceLocation;
 
 /**
  * The messages of server-side autocrafting. The client asks the server to craft one recipe a number of times at the
- * open vanilla crafting grid or Tinkers' Crafting Station (without a side inventory); {@link CraftServer} does it in
- * one server tick. The server answers how many crafts
- * it made and why it stopped. The encode / decode methods and the two ids are the wire format; each loader carries them
- * on a channel of its own, so a server with an older addon (which has the chat link channel but no handler for these)
- * never sees them.
+ * open vanilla crafting grid or Tinkers' Crafting Station (a side chest counts as storage); {@link CraftServer} does it
+ * in one server tick. The server answers how many crafts it made and why it stopped. The encode / decode methods and
+ * the two ids are the wire format; each loader carries them on a channel of its own, so a server with an older addon
+ * (which has the chat link channel but no handler for these) never sees them.
  *
  * <p>
  * A whole chain goes in one request ({@link CraftChainRequest}, its own channel): the server crafts its steps in order

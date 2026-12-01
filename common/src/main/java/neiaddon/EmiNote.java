@@ -53,8 +53,7 @@ public final class EmiNote {
                 .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Turns off EMI Note in Chat (NEI Features Options > Inventory)"))));
         return Component.literal("[NEI Features] ")
             .withStyle(ChatFormatting.GOLD)
-            .append(Component.literal("NEI Features is compatible with EMI. I'm not sure which features you're looking for, "
-                + "but if anything is missing or seems off, please report it on ")
+            .append(Component.literal("EMI is supported but untested please report anything broken on ")
                 .withStyle(ChatFormatting.YELLOW))
             .append(github)
             .append(Component.literal(". ")

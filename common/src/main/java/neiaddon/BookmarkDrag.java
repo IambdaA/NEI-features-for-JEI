@@ -60,7 +60,7 @@ final class BookmarkDrag {
     static void start(Screen screen, ItemStack sample) {
         complete();
         stack = sample.copy();
-        if (!FluidStacks.isFluid(stack)) stack.setCount(1);
+        if (!FluidStacks.isFluid(stack) && !FluidStacks.isIngredient(stack)) stack.setCount(1);
         dragging = true;
         var rt = Calculator.runtime;
         if (rt == null) return;

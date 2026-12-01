@@ -1,7 +1,9 @@
 package neiaddon;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 
@@ -30,8 +32,17 @@ public final class RecipeTree {
      * its tag accepts keeps that item ({@code picks}, the group's own ingredient entries, each used once; see
      * {@link Bookmarks#slotPicks}). The pick comes before the tag default and the favorites (the 2026-11-18 decision
      * order): a favorite may set a slot's default, it never overwrites a pick. #39.
+     *
+     * <p>
+     * A pick whose options are the union of several slots (two slots of one recipe that took the same item, which
+     * {@link RecipeShape#toData} merges into one entry) serves every slot it came from: a slot takes the pick whose
+     * options equal its accepted items first, and otherwise any pick of the recipe whose options cover the slot's
+     * accepted items and that names an item the slot accepts. A slot that already took a pick is never overridden.
+     * </p>
      */
     public static List<RecipeShape> build(RecipeShape main, int depth, List<Bookmarks.Entry> picks) {
+        // the picks as they came in: a merged pick is still there for each slot it came from after an earlier slot used it
+        List<Bookmarks.Entry> allPicks = picks == null ? null : new ArrayList<>(picks);
         Set<String> seen = new HashSet<>();
         List<RecipeShape> result = new ArrayList<>();
         List<RecipeShape> loop = new ArrayList<>();
@@ -42,6 +53,21 @@ public final class RecipeTree {
             List<RecipeShape> next = new ArrayList<>();
 
             for (RecipeShape recipe : loop) {
+                // #39: a pick that exactly matches one slot of this recipe is that slot's plain pick: the exact match
+                // below takes it, and no other slot may. Only a merged pick (exact match for two or more slots, or none)
+                // serves the other slots. A pick that matches no slot exactly (its live recipe has changed) may also serve
+                // a subset slot, so the player's choice still applies.
+                Set<Bookmarks.Entry> plainPicks = Collections.newSetFromMap(new IdentityHashMap<>());
+                if (allPicks != null) {
+                    for (Bookmarks.Entry pick : allPicks) {
+                        if (!Favorites.sameRecipe(recipe.id, pick.recipeId)) continue;
+                        Set<String> options = new HashSet<>(pick.options);
+                        long exact = recipe.inputs.stream()
+                            .filter(s -> s.indexOf(pick.itemId()) >= 0 && options.equals(acceptedOf(s)))
+                            .count();
+                        if (exact == 1) plainPicks.add(pick);
+                    }
+                }
                 for (RecipeShape.Slot slot : recipe.inputs) {
                     RecipeShape.Alt chosen = null;
                     boolean kept = false;
@@ -56,10 +82,11 @@ public final class RecipeTree {
                         List<String> accepted = slot.alts.stream()
                             .map(RecipeShape.Alt::id)
                             .toList();
+                        Set<String> acceptedSet = new HashSet<>(accepted);
                         for (int i = 0; i < picks.size(); i++) {
                             Bookmarks.Entry pick = picks.get(i);
                             if (!Favorites.sameRecipe(recipe.id, pick.recipeId) || !new HashSet<>(pick.options).equals(
-                                new HashSet<>(accepted))) continue;
+                                acceptedSet)) continue;
                             int at = slot.indexOf(pick.itemId());
                             if (at < 0) continue;
                             chosen = slot.alts.get(at);
@@ -67,6 +94,20 @@ public final class RecipeTree {
                             keptPicked = pick.picked;
                             picks.remove(i);
                             break;
+                        }
+                        // #39: a merged pick (the union of this slot's options and others') serves this slot too; it
+                        // stays in the list, so the other slots it came from still find it
+                        if (chosen == null) {
+                            for (Bookmarks.Entry pick : allPicks) {
+                                if (plainPicks.contains(pick) || !Favorites.sameRecipe(recipe.id, pick.recipeId)
+                                    || !new HashSet<>(pick.options).containsAll(acceptedSet)) continue;
+                                int at = slot.indexOf(pick.itemId());
+                                if (at < 0) continue;
+                                chosen = slot.alts.get(at);
+                                kept = true;
+                                keptPicked = pick.picked;
+                                break;
+                            }
                         }
                     }
 
@@ -190,6 +231,13 @@ public final class RecipeTree {
         int gid = Bookmarks.treeGroupOf(page, main.id);
         if (gid == Bookmarks.NO_GROUP) return Bookmarks.addGroup(rows(main), true, true);
         return Bookmarks.replaceGroup(page, gid, rows(main, Bookmarks.slotPicks(page, gid)));
+    }
+
+    /** The item ids a slot accepts. */
+    private static Set<String> acceptedOf(RecipeShape.Slot slot) {
+        Set<String> ids = new HashSet<>();
+        for (RecipeShape.Alt alt : slot.alts) ids.add(alt.id());
+        return ids;
     }
 
     /** The rows of the recipe tree, top recipe first. */

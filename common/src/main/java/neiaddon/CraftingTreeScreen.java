@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -51,8 +52,8 @@ import org.lwjgl.glfw.GLFW;
  * CraftingTreeMath, Canvas, Camera and StatsPanel layout); this class is the window around them.
  *
  * <p>
- * Not ported: the screenshot button, NEI's search language (a simple name / @mod / id search instead), drop chances and
- * fluids (the chain maths leaves them out too).
+ * Not ported: the screenshot button, NEI's search language (a simple name / @mod / id search instead). A result that drops
+ * only with a chance below 100% is shown in its recipe's tooltip under its own line and is not counted (see ChainMath).
  *
  * <p>
  * Ported from GTNH NotEnoughItems (LGPL-3.0-or-later).
@@ -326,8 +327,37 @@ public final class CraftingTreeScreen extends Screen {
         rebuildTree(null);
     }
 
+    /** A pick from a node's tag chooser: that node only; the bottom bar's chooser changes the whole tree. */
+    void tagPickApplied(Bookmarks.Entry entry, String itemId) {
+        if (Bookmarks.setOptionForNode(page, gid, entry, itemId)) tagChoiceApplied();
+    }
+
+    /** A pick from the chooser of a bottom-bar item: every slot of the group that takes it gets the picked one. */
+    void itemPickApplied(String fromItem, String itemId) {
+        if (Bookmarks.setOptionForItem(page, gid, fromItem, itemId)) tagChoiceApplied();
+    }
+
+    /**
+     * The option sets of this tree's slots that take a bottom-bar row's item, one per distinct set. Empty when the row is
+     * not an ingredient or craft row (results, remainders and handlers cannot be swapped) or no slot takes the item.
+     */
+    private List<List<String>> swappableSets(TreeStats.Row row) {
+        boolean swappable = row.kind == TreeStats.Kind.INGREDIENT_NEEDED || row.kind == TreeStats.Kind.INGREDIENT_AVAILABLE
+            || row.kind == TreeStats.Kind.CRAFT_NEEDED || row.kind == TreeStats.Kind.CRAFT_AVAILABLE;
+        if (!swappable || row.item == null) return List.of();
+        return Bookmarks.optionSetsOfItem(page, gid, row.item);
+    }
+
+    /** A middle click on a bottom-bar item: the chooser swaps it in the whole tree. False when there is nothing to choose. */
+    private boolean openItemChooser(TreeStats.Row row, double mx, double my) {
+        List<List<String>> sets = swappableSets(row);
+        return !sets.isEmpty() && IngredientDirectory.openSelectForItem(row.item, sets, this, mx, my);
+    }
+
     private void rebuildTree(TreeSlot anchor) {
-        List<ChainItem> chainItems = Bookmarks.chainItems(page, gid);
+        // #39: a pick left the sub-recipe of the item it replaced in the saved group (the group is changed at the next
+        // T-refresh only); those rows are not drawn or counted here
+        List<ChainItem> chainItems = Bookmarks.treeChainItems(page, gid);
         math = new TreeMath(chainItems, collapsedRecipes());
         // issue #42 follow-up: the node of a multi-result recipe shows the result the player entered the recipe on
         // at its leftmost slot (the others keep their order); the choice is the result the recipe's heart selects
@@ -1116,6 +1146,8 @@ public final class CraftingTreeScreen extends Screen {
 
     private void drawTooltips(GuiGraphics g, int mx, int my) {
         if (menuOpen && in(mx, my, menuX, menuY, menuW, menuH)) return;
+        // the middle-click chooser opens at the mouse, so the hovered node's tooltip would cover it
+        if (IngredientDirectory.open()) return;
         Tool tool = toolAt(mx, my);
         if (tool != null) {
             show(g, mx, my, List.of(Component.literal(toolTip(tool))), List.of(), null);
@@ -1183,7 +1215,7 @@ public final class CraftingTreeScreen extends Screen {
         }
 
         List<TreeDraw.IconLine> icons = new ArrayList<>();
-        if (accepting != null) icons.add(acceptsLine(accepting));
+        if (accepting != null) icons.add(acceptsLine(accepting.options, accepting.itemId()));
         show(g, mx, my, lines, icons, null);
     }
 
@@ -1196,9 +1228,8 @@ public final class CraftingTreeScreen extends Screen {
     }
 
     /** NEI's "Accepts following": the items the slot takes, the chosen one marked (a window of 16 around it). */
-    private TreeDraw.IconLine acceptsLine(Bookmarks.Entry entry) {
-        List<String> options = entry.options;
-        int active = Math.max(0, options.indexOf(entry.itemId()));
+    private TreeDraw.IconLine acceptsLine(List<String> options, String current) {
+        int active = Math.max(0, options.indexOf(current));
         int start = Math.max(0, Math.min(active - 8, options.size() - 16));
         List<ItemStack> stacks = new ArrayList<>();
         for (int i = start; i < Math.min(options.size(), start + 16); i++) stacks.add(stackOf(options.get(i), null));
@@ -1227,6 +1258,15 @@ public final class CraftingTreeScreen extends Screen {
         HotkeyTips.recipeAndCopyKeys(k);
         k.remove("LMB");
         k.remove("RMB");
+        // a middle click swaps the item in the whole tree (see openItemChooser): the node's hint and accepts line
+        List<TreeDraw.IconLine> icons = new ArrayList<>();
+        List<List<String>> sets = swappableSets(row);
+        if (!sets.isEmpty()) {
+            k.put(HotkeyTips.keys("MMB"), tr("accepts.scroll"));
+            Set<String> union = new LinkedHashSet<>();
+            for (List<String> set : sets) union.addAll(set);
+            icons.add(acceptsLine(new ArrayList<>(union), row.item));
+        }
         Object guid = guidOf(row);
         if (ui.searchStatsResult != null && ui.searchStatsResult.matchesGuid(guid)) {
             k.put("LMB", tr("stats.next_highlight"));
@@ -1238,7 +1278,7 @@ public final class CraftingTreeScreen extends Screen {
         int at = 1;
         for (String line : HotkeyTips.hotkeyLines(k)) lines.add(at++, Component.literal(line));
         HotkeyTips.addModName(lines, stack);
-        show(g, mx, my, lines, List.of(), null);
+        show(g, mx, my, lines, icons, null);
     }
 
     /** NEI's RecipeTooltipLineHandler (the recipe drawn in the tooltip) and, with Shift, RecipeItemsTooltipLineHandler. */
@@ -1282,11 +1322,16 @@ public final class CraftingTreeScreen extends Screen {
 
     private void drawRecipeItemsTooltip(GuiGraphics g, int mx, int my, String recipeId, long multiplier) {
         Map<String, Long> results = new LinkedHashMap<>();
+        Map<String, Long> chanced = new LinkedHashMap<>();
         Map<String, Long> ingredients = new LinkedHashMap<>();
         Map<String, Object> payloads = new HashMap<>();
         for (ChainItem r : math.recipeResults) {
             if (recipeId.equals(r.recipeId) && !r.emptyFactor()) {
-                results.merge(r.item, r.amount(multiplier), Long::sum);
+                if (r.chanced) {
+                    chanced.putIfAbsent(r.item, 1L); // listed, not counted: no amount
+                } else {
+                    results.merge(r.item, r.amount(multiplier), Long::sum);
+                }
                 payloads.putIfAbsent(r.item, r.payload);
             }
         }
@@ -1305,6 +1350,7 @@ public final class CraftingTreeScreen extends Screen {
         List<Component> lines = List.of(Component.literal(TreeRecipes.info(TreeStats.handlerOf(recipeId)).title() + " (x" + ReadableNumber.wide(multiplier) + ")"));
         List<TreeDraw.IconLine> icons = new ArrayList<>();
         addIcons(icons, "§a" + tr("items.results"), results, payloads);
+        addIcons(icons, "§7" + tr("items.chanced"), chanced, payloads);
         addIcons(icons, "§e" + tr("items.ingredients"), ingredients, payloads);
         if (!missing.equals(ingredients)) addIcons(icons, "§c" + tr("items.ingredients_needed"), missing, payloads);
         show(g, mx, my, lines, icons, null);
@@ -1586,6 +1632,8 @@ public final class CraftingTreeScreen extends Screen {
     private boolean handleStatsClick(double mx, double my, int button) {
         TreeStatsLayout.Placed placed = statAt(mx, my);
         if (placed == null) return false;
+        // a middle click on an ingredient or craft item of the bottom bar swaps it in the whole tree (its chooser)
+        if (button == 2) return openItemChooser(rowOf(placed), mx, my);
         Object guid = guidOf(rowOf(placed));
 
         if (button == 1 && ui.searchStatsResult != null && ui.searchStatsResult.matchesGuid(guid)) {
@@ -1686,7 +1734,7 @@ public final class CraftingTreeScreen extends Screen {
         }
 
         if (shift && accepting != null) {
-            if (Bookmarks.cycleOption(accepting, direction)) rebuildTree(null);
+            if (Bookmarks.cycleOptionForNode(page, gid, accepting, direction)) rebuildTree(null);
             return true;
         }
 

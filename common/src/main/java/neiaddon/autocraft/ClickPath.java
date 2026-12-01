@@ -116,7 +116,8 @@ final class ClickPath {
         ItemStack got = result.getItem();
         ItemStack expected = ItemStack.EMPTY;
         for (ChainItem item : math.recipeResults) {
-            if (!current.equals(item.recipeId)) continue;
+            // a chanced result may not drop, so the slot is never expected to show it
+            if (!current.equals(item.recipeId) || item.chanced) continue;
             ItemStack want = FluidStacks.stackOf(item.item);
             // a result that cannot be told is not a reason to stop
             if (want.isEmpty() || want.getItem() == got.getItem()) return false;
@@ -247,7 +248,7 @@ final class ClickPath {
 
     /** Whether an item id names an item that stacks to one (a fluid id is never one). */
     static boolean unstackable(String id) {
-        if (FluidStacks.isFluidId(id)) return false;
+        if (FluidStacks.isNonItemId(id)) return false;
         ItemStack stack = FluidStacks.stackOf(id);
         return !stack.isEmpty() && stack.getMaxStackSize() == 1;
     }
