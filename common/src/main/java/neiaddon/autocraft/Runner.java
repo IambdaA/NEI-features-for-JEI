@@ -137,24 +137,14 @@ public final class Runner {
             NeiAddon.LOGGER.info("Autocrafting not started: chain={} craftingGridOpen={}", chain != null, open != null);
             return false;
         }
-        // the server path crafts at a refilling upgrade too (the server counts its crafts). Clicks cannot count them,
-        // so without the server's help the run is refused as it always was
+        // the server path crafts at a refilling upgrade too (the server counts its crafts). The clicks cannot count
+        // them, so for them the upgrade's refill is turned off for the run and back on at its end (see stop)
         boolean vanillaGrid = resultSlot(open) instanceof net.minecraft.world.inventory.ResultSlot
             && (open.getClass() == net.minecraft.world.inventory.CraftingMenu.class
                 || open.getClass() == net.minecraft.world.inventory.InventoryMenu.class);
         boolean onServer = (Ae2Crafting.isTerminal(open) || vanillaGrid || CraftServer.isStation(open)
             || CraftSlots.hasCraftingUpgrade(open) || CraftServer.isLectern(open))
             && ClientPlatform.get().canCraftOnServer();
-        if (!onServer && CraftSlots.refillsGrid(open)) {
-            // the upgrade puts new ingredients into the grid after every craft: the crafts could not be counted, and a
-            // shift-click would go on crafting from the storage
-            NeiAddon.LOGGER.info("Autocrafting not started: the crafting upgrade refills its grid from the storage");
-            Minecraft mc = Minecraft.getInstance();
-            if (mc.player != null) {
-                mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(REFILL_CHAT));
-            }
-            return false;
-        }
         if (Ae2Crafting.isTerminal(open)
             && (Ae2Crafting.broken() || CraftSlots.grid(open).isEmpty() || Ae2Crafting.networkItems(McCompat.screen()) == null)) {
             // without the grid or the network's items the chain would be planned wrong
@@ -164,11 +154,38 @@ public final class Runner {
                 "§6[NEI Features] §eAutocrafting can't read this AE2 terminal."));
             return false;
         }
+        // every refusal is checked above: only now is the refill turned off. The upgrade puts new ingredients into the
+        // grid after every craft, so the clicks could not count them and a shift-click would go on from the storage.
+        // A refusal here changes nothing else; the refill is put back by stop(), whichever way the run ends.
+        Object refilling = null;
+        // a run started while an earlier click run holds this upgrade's refill off takes the hold over, so the earlier
+        // run's stop() doesn't turn the refill back on under it. A server run on the same upgrade gets the refill back
+        // on in stop(), as before; so does another upgrade's
+        Object held = refillUpgrade;
+        if (!onServer && held != null && held == CraftSlots.craftingUpgrade(open)) {
+            refilling = held;
+            refillUpgrade = null;
+        } else if (!onServer && CraftSlots.refillsGrid(open)) {
+            refilling = CraftSlots.craftingUpgrade(open);
+            if (!CraftSlots.setRefillsGrid(refilling, false)) {
+                NeiAddon.LOGGER.warn("Autocrafting not started: the crafting upgrade refills its grid and the refill could not be turned off");
+                Minecraft mc = Minecraft.getInstance();
+                if (mc.player != null) {
+                    mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(REFILL_CHAT));
+                }
+                return false;
+            }
+        }
         stop();
         menu = open;
+        // the refill turned off above is put back by stop(), whichever way the run ends
+        refillUpgrade = refilling;
+        refillWait = 0;
+        resumeAfterRefill = Phase.SYNC;
         ae2 = Ae2Crafting.isTerminal(open);
-        // a vanilla table or inventory grid, Tinkers' Crafting Station (by name, with no side inventory), an AE2
-        // crafting terminal, a Sophisticated crafting upgrade or Ars Nouveau's crafting lectern (see onServer above).
+        // a vanilla table or inventory grid, Tinkers' Crafting Station (by name; a side inventory counts as storage),
+        // an AE2 crafting terminal, a Sophisticated crafting upgrade or Ars Nouveau's crafting lectern
+        // (see onServer above).
         // An older server answers UNSUPPORTED_MENU to the station, the terminal, the upgrade and the lectern, and the
         // run then goes on by clicks (for AE2 through the store and the click path; with the upgrade refilling its
         // grid, the run stops, see ServerPath).
@@ -239,6 +256,10 @@ public final class Runner {
             if (!storageTaken) snapshotStorage();
             phase = Phase.NEXT;
             NeiAddon.LOGGER.info("Autocrafting: the screen fetch at the start is skipped (crafting on the server)");
+        } else if (refillUpgrade != null) {
+            // the clicks start once the refill reads off (see refillWaitPhase); the screen is fetched after that
+            phase = Phase.REFILL_WAIT;
+            NeiAddon.LOGGER.info("Autocrafting: the crafting upgrade's grid refill is turned off for the clicks");
         } else {
             phase = Phase.SYNC;
         }
@@ -299,6 +320,8 @@ public final class Runner {
     }
 
     public static void stop() {
+        // the one end of every run (done, abort, error, the screen closed): the refill goes back on while the menu is open
+        restoreRefill(Minecraft.getInstance());
         if (walker != null) saySkipped(Minecraft.getInstance());
         gridSlots = List.of();
         layout.clear();
@@ -368,17 +391,31 @@ public final class Runner {
     }
 
     static RecipeLookup.Target<?> target(String recipeId) {
-        ItemStack hint = ItemStack.EMPTY;
-        for (ChainItem item : math.recipeResults) {
-            if (recipeId.equals(item.recipeId)) {
-                hint = FluidStacks.stackOf(item.item);
-                break;
-            }
-        }
+        ChainItem lead = ChainMath.leadResult(math.recipeResults, recipeId);
+        ItemStack hint = lead == null ? ItemStack.EMPTY : FluidStacks.stackOf(lead.item);
         return RecipeLookup.findTarget(recipeId, hint);
     }
 
+    /** Set when the refill was left off while no player was there to say so (a disconnect); see {@link #onTick}. */
+    private static boolean refillLeftPending;
+
     public static void onTick(TickEvent.ClientTickEvent event) {
+        Minecraft client = Minecraft.getInstance();
+        if (refillLeftPending && client.player != null) {
+            refillLeftPending = false;
+            client.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(REFILL_LEFT_CHAT));
+        }
+        try {
+            tick(event);
+        } catch (RuntimeException | LinkageError e) {
+            // an error out of a run: the refill it turned off goes back on while the menu may still be open, then the
+            // error goes on as it did
+            restoreRefill(Minecraft.getInstance());
+            throw e;
+        }
+    }
+
+    private static void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         if (walker == null) return;
         Minecraft mc = Minecraft.getInstance();
@@ -459,6 +496,9 @@ public final class Runner {
                 }
                 case SYNC -> {
                     if (syncPhase(mc)) return;
+                }
+                case REFILL_WAIT -> {
+                    if (refillWaitPhase()) return;
                 }
             }
             // WAIT_CLEAR -> NEXT goes on as it always did. A step that waited for the server's answer (ANSWER_WAITS)
@@ -557,7 +597,7 @@ public final class Runner {
                 sendServerCraft(recipeId, vanilla);
                 return true;
             }
-            // no vanilla recipe for this visit: clicks follow, and with a refilling upgrade they cannot count its crafts
+            // no vanilla recipe for this visit: clicks follow, and with a refilling upgrade its refill goes off for them
             if (CraftSlots.refillsGrid(menu)) {
                 clicksAfterServer(mc);
                 return true;
@@ -596,6 +636,67 @@ public final class Runner {
             NeiAddon.LOGGER.info("Autocrafting plan: {} x{} of {} (wanted by recipe {})",
                 e.getKey().type, e.getValue(), e.getKey().item, e.getKey().recipeId);
         }
+    }
+
+    /**
+     * Turns the crafting upgrade's grid refill off for the clicks of this run, so the clicks can count their crafts. The
+     * refill goes back on in {@link #restoreRefill}. False when the setter is missing or fails; the caller then refuses
+     * the run as before.
+     */
+    static boolean turnRefillOff(Object upgrade) {
+        if (!CraftSlots.setRefillsGrid(upgrade, false)) return false;
+        refillUpgrade = upgrade;
+        refillWait = 0;
+        // the wait goes on to the screen's sync, which then goes on to the next fill (see ServerPath.clicksAfterServer)
+        resumeAfterRefill = Phase.SYNC;
+        return true;
+    }
+
+    /**
+     * Puts back the refill this run turned off. The setter is only called while the menu is open, since it sends its
+     * change through that menu. If the menu is gone (the screen closed, the connection ended), the chat tells the
+     * player to turn the refill on by hand. With no player at all, that line is queued for the next tick that has one.
+     * The failure is logged here, once.
+     */
+    static void restoreRefill(Minecraft mc) {
+        Object upgrade = refillUpgrade;
+        if (upgrade == null) return;
+        refillUpgrade = null;
+        refillWait = 0;
+        resumeAfterRefill = Phase.NEXT;
+        boolean open = mc.player != null && menu != null && mc.player.containerMenu == menu;
+        if (open && CraftSlots.setRefillsGrid(upgrade, true)) {
+            NeiAddon.LOGGER.info("Autocrafting: the crafting upgrade's grid refill is back on");
+            return;
+        }
+        NeiAddon.LOGGER.warn("Autocrafting: the crafting upgrade's grid refill was left off (menu open: {})", open);
+        if (mc.player != null) {
+            mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(REFILL_LEFT_CHAT));
+        } else {
+            refillLeftPending = true;
+        }
+    }
+
+    /**
+     * The REFILL_WAIT phase of {@link #onTick}: the clicks wait until the upgrade reads its refill as off, at least one
+     * client tick after the change was sent. Past {@link Run#REFILL_WAIT_TICKS} the run is refused as before: the chat
+     * line, the refill put back, and the cleanup that returns the grid. Returns true where the tick ends.
+     */
+    static boolean refillWaitPhase() {
+        if (++refillWait <= 1) return true;
+        if (CraftSlots.refillOff(refillUpgrade)) {
+            refillWait = 0;
+            phase = resumeAfterRefill;
+            resumeAfterRefill = Phase.NEXT;
+            return true;
+        }
+        if (refillWait <= REFILL_WAIT_TICKS) return true;
+        NeiAddon.LOGGER.info("Autocrafting: the crafting upgrade's grid refill did not read off, stopping");
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null) mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(REFILL_CHAT));
+        restoreRefill(mc);
+        startCleanup();
+        return true;
     }
 
     static boolean gridHasItems() {

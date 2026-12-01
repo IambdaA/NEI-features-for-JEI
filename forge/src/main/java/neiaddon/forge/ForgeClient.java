@@ -25,10 +25,12 @@ final class ForgeClient {
             event.registerAbove(VanillaGuiOverlay.CROSSHAIR.id(), HighlightTips.LAYER_ID, (gui, graphics, partialTick, width, height) -> tips.render(graphics, partialTick));
         });
         ForgeEvents.install();
-        // the delete prompt holds back JEI's tooltip of the ingredient under it (see HeldItemDelete)
+        // the delete prompt holds back JEI's tooltip of the ingredient under it (see HeldItemDelete); tooltips under the open ingredient list
+        // are held back too (see IngredientDirectory)
         net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener(
             (net.minecraftforge.client.event.RenderTooltipEvent.Pre event) -> {
-                if (neiaddon.HeldItemDelete.hideTooltip()) event.setCanceled(true);
+                if (neiaddon.HeldItemDelete.hideTooltip() || neiaddon.IngredientDirectory.hideTooltip(event.getFont(), event.getComponents(), event.getX(),
+                    event.getY(), event.getTooltipPositioner())) event.setCanceled(true);
             });
         ModLoadingContext.get()
             .registerExtensionPoint(

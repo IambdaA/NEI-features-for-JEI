@@ -31,6 +31,25 @@ base {
 // Mojang ships Java 17 to end users in 1.20.1, so mods target Java 17.
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 
+// Test driver (src/smoketest + ../common/src/smoketest/java): its own jar for test copies of Prism instances, never part of the
+// published mod. ./gradlew :forge:reobfSmoketestJar -> forge/build/libs/neiaddon-smoketest-forge-1.20.1-<version>.jar
+sourceSets {
+    smoketest {
+        java.srcDir '../common/src/smoketest/java' // the loader-neutral driver (SmokeCore)
+        resources.srcDir '../common/src/smoketest/resources' // its mixin config (neiaddon_smoketest.mixins.json)
+        compileClasspath += main.compileClasspath
+    }
+}
+// reobfuscate() publishes the remapped jar through the source set's api/runtimeElements, which only main has
+['smoketestRuntimeElements', 'smoketestApiElements'].each { configurations.create(it) { canBeConsumed = true; canBeResolved = false } }
+def smoketestJar = tasks.register('smoketestJar', Jar) {
+    from sourceSets.smoketest.output
+    archiveBaseName = "${mod_id}-smoketest-forge-${minecraft_version}"
+    archiveClassifier = 'dev'
+    // Forge 47 reads the driver's mixin config from this attribute (the addon's own config is not in this jar)
+    manifest.attributes 'MixinConfigs': 'neiaddon_smoketest.mixins.json'
+}
+
 legacyForge {
     version = "${minecraft_version}-${forge_version}"
 
@@ -52,6 +71,13 @@ legacyForge {
         "${mod_id}" {
             sourceSet(sourceSets.main)
         }
+    }
+}
+
+obfuscation {
+    reobfuscate(smoketestJar, sourceSets.smoketest) {
+        archiveBaseName = "${mod_id}-smoketest-forge-${minecraft_version}"
+        archiveClassifier = ''
     }
 }
 

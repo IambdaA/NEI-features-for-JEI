@@ -173,7 +173,7 @@ final class Bees {
     // ---------------------------------------------------------------- reading Productive Bees
 
     /** The type Productive Bees registered with JEI, looked for once; null when the mod is not there. */
-    private static IIngredientType<?> type() {
+    static IIngredientType<?> type() {
         if (looked) return type;
         looked = true;
         try {

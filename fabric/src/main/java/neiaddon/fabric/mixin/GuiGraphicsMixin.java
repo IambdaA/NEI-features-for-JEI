@@ -10,13 +10,13 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Fabric has no tooltip event: every tooltip passes here, and the delete prompt can hold JEI's back (see HeldItemDelete). */
+/** Fabric has no tooltip event: every tooltip passes here, and the delete prompt can hold JEI's back (see HeldItemDelete); those under the open ingredient list are held back too (see IngredientDirectory). */
 @Mixin(GuiGraphics.class)
 public abstract class GuiGraphicsMixin {
 
     @Inject(method = "renderTooltipInternal", at = @At("HEAD"), cancellable = true)
     private void neiaddon$renderTooltip(Font font, List<ClientTooltipComponent> components, int x, int y, ClientTooltipPositioner positioner,
         CallbackInfo ci) {
-        if (neiaddon.HeldItemDelete.hideTooltip()) ci.cancel();
+        if (neiaddon.HeldItemDelete.hideTooltip() || neiaddon.IngredientDirectory.hideTooltip(font, components, x, y, positioner)) ci.cancel();
     }
 }

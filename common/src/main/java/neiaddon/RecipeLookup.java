@@ -216,9 +216,15 @@ public final class RecipeLookup {
         @SuppressWarnings("removal")
         /** Can the open container take this recipe right now (a handler exists and every ingredient is in the inventory)? */
         public boolean canTransfer(AbstractContainerMenu menu, Player player) {
+            return canTransfer(menu, player, false);
+        }
+
+        /** The same; quiet for a background scan, so an EMI recipe's reason is logged at debug only. */
+        public boolean canTransfer(AbstractContainerMenu menu, Player player, boolean quiet) {
             if (emi != null) {
                 Object error = jeiUnderEmi(menu, player, false, false);
-                return error == NO_JEI ? emi.canFill(menu) : error == null;
+                if (error != NO_JEI) return error == null;
+                return quiet ? emi.canFillQuietly(menu) : emi.canFill(menu);
             }
             IJeiRuntime rt = Calculator.runtime;
             if (rt == null) return false;

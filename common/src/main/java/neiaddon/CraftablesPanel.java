@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -64,12 +65,19 @@ public final class CraftablesPanel {
         final ItemStack out;
         final String id;
         final String outId;
+        /** The recipe's shape when it comes from EMI, which has no JEI layout to read it from; else null. */
+        final RecipeShape shape;
 
         Cached(RecipeLookup.Target<?> target, ItemStack out, String id) {
+            this(target, out, id, null);
+        }
+
+        Cached(RecipeLookup.Target<?> target, ItemStack out, String id, RecipeShape shape) {
             this.target = target;
             this.out = out;
             this.id = id;
             this.outId = RecipeData.idOf(out);
+            this.shape = shape;
         }
 
         boolean favorite() {
@@ -78,6 +86,11 @@ public final class CraftablesPanel {
     }
 
     private static final Map<Object, Cached> cache = new IdentityHashMap<>();
+    /** EMI recipes by their addon id (EMI's recipe objects are made again on each lookup, so they are not keys). */
+    private static final Map<String, Cached> emiCache = new HashMap<>();
+    /** EMI's recipes per item id (see {@link EmiCompat#recipesUsing}), kept until EMI reloads. */
+    private static final Map<String, List<EmiCompat.Found>> emiUsing = new HashMap<>();
+    private static int emiGeneration;
     private static final Cached NONE = new Cached(null, ItemStack.EMPTY, "");
 
     private static final class Job {
@@ -86,6 +99,7 @@ public final class CraftablesPanel {
         final Player player;
         final Deque<Runnable> queue = new ArrayDeque<>();
         final Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        final Set<String> seenEmi = new java.util.HashSet<>();
         final List<Cached> craftable = new ArrayList<>();
 
         Job(AbstractContainerMenu menu, Player player) {
@@ -106,6 +120,8 @@ public final class CraftablesPanel {
 
     public static void reset() {
         cache.clear();
+        emiCache.clear();
+        emiUsing.clear();
         job = null;
         results = List.of();
         lastSignature = Integer.MIN_VALUE;
@@ -181,26 +197,77 @@ public final class CraftablesPanel {
             .getFocusFactory()
             .createFocus(RecipeIngredientRole.INPUT, VanillaTypes.ITEM_STACK, sample);
         List<IFocus<?>> focuses = List.of(focus);
-        manager.createRecipeCategoryLookup()
+        int found = 0;
+        for (IRecipeCategory<?> category : manager.createRecipeCategoryLookup()
             .limitFocus(focuses)
             .get()
-            .forEach(category -> gatherCategory(rt, j, category, focuses));
+            .toList()) {
+            found += gatherCategory(rt, j, category, focuses);
+        }
+        // under EMI JEI has no vanilla recipes: when it gave none for this item, EMI's recipes are used instead
+        if (found == 0) gatherEmi(j, sample);
     }
 
-    private static <R> void gatherCategory(IJeiRuntime rt, Job j, IRecipeCategory<R> category, List<IFocus<?>> focuses) {
+    private static <R> int gatherCategory(IJeiRuntime rt, Job j, IRecipeCategory<R> category, List<IFocus<?>> focuses) {
         // a page that only shows information (JEI's information, GregTech's diagrams) is not a recipe, even with a handler
-        if (RecipeShape.infoType(category.getRecipeType().getUid().toString())) return;
+        if (RecipeShape.infoType(category.getRecipeType().getUid().toString())) return 0;
         // only categories this container can take a recipe from, like JEI's "+" button
         if (rt.getRecipeTransferManager()
             .getRecipeTransferHandler(j.menu, category)
-            .isEmpty()) return;
-        rt.getRecipeManager()
+            .isEmpty()) return 0;
+        List<R> recipes = rt.getRecipeManager()
             .createRecipeLookup(category.getRecipeType())
             .limitFocus(focuses)
             .get()
-            .forEach(recipe -> {
-                if (j.seen.add(recipe)) j.queue.add(() -> evaluate(rt, j, category, recipe));
-            });
+            .toList();
+        for (R recipe : recipes) {
+            if (j.seen.add(recipe)) j.queue.add(() -> evaluate(rt, j, category, recipe));
+        }
+        return recipes.size();
+    }
+
+    /** Drops the EMI caches when EMI has reloaded since they were filled: its recipes may have changed. */
+    private static void checkEmi() {
+        if (EmiCompat.generation() != emiGeneration) {
+            emiGeneration = EmiCompat.generation();
+            emiCache.clear();
+            emiUsing.clear();
+        }
+    }
+
+    /** Queues EMI's crafting recipes that take the item; each is checked against the open container like a JEI recipe. */
+    private static void gatherEmi(Job j, ItemStack sample) {
+        checkEmi();
+        String key = RecipeData.idOf(sample);
+        List<EmiCompat.Found> recipes = emiUsing.get(key);
+        if (recipes == null) {
+            // null while EMI loads: nothing is kept then
+            recipes = EmiCompat.recipesUsing(sample);
+            if (recipes == null) return;
+            if (emiUsing.size() >= MAX_CACHE) emiUsing.clear();
+            emiUsing.put(key, recipes);
+        }
+        for (EmiCompat.Found found : recipes) {
+            if (j.seenEmi.add(found.shape().id)) j.queue.add(() -> evaluateEmi(j, found));
+        }
+    }
+
+    /** Like {@link #evaluate} for a recipe found in EMI: EMI's target and the output of its shape. */
+    private static void evaluateEmi(Job j, EmiCompat.Found found) {
+        checkEmi();
+        String id = found.shape().id;
+        Cached c = emiCache.get(id);
+        if (c == null) {
+            c = NONE;
+            if (!found.shape().outputs.isEmpty()) {
+                RecipeShape.Alt out = found.shape().outputs.get(0).chosen();
+                c = new Cached(RecipeLookup.Target.ofEmi(found.handle()),
+                    McCompat.copyWithCount(out.stack(), out.count()), id, found.shape());
+            }
+            if (emiCache.size() >= MAX_CACHE) emiCache.clear();
+            emiCache.put(id, c);
+        }
+        if (c != NONE && c.target.canTransfer(j.menu, j.player, true)) j.craftable.add(c);
     }
 
     private static <R> void evaluate(IJeiRuntime rt, Job j, IRecipeCategory<R> category, R recipe) {
@@ -229,7 +296,7 @@ public final class CraftablesPanel {
             if (cache.size() >= MAX_CACHE) cache.clear();
             cache.put(recipe, c);
         }
-        if (c != NONE && c.target.canTransfer(j.menu, j.player)) j.craftable.add(c);
+        if (c != NONE && c.target.canTransfer(j.menu, j.player, true)) j.craftable.add(c);
     }
 
     private static List<Cached> publish(List<Cached> found) {
@@ -297,9 +364,12 @@ public final class CraftablesPanel {
         if (hoverIndex < 0 || hoverIndex >= results.size()) return false;
         Cached c = results.get(hoverIndex);
         if (!c.outId.equals(RecipeData.idOf(stack))) return false;
-        var layout = c.target.layout();
-        if (layout == null) return false;
-        RecipeShape shape = RecipeShape.read(layout);
+        RecipeShape shape = c.shape;
+        if (shape == null) {
+            var layout = c.target.layout();
+            if (layout == null) return false;
+            shape = RecipeShape.read(layout);
+        }
         return AutoCraft.start(Bookmarks.autocraftRecipe(shape.toData(c.outId)), ignoreInventory);
     }
 
