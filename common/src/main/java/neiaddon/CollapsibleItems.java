@@ -203,6 +203,59 @@ public final class CollapsibleItems {
         return Pattern.matches(regex, id);
     }
 
+    /**
+     * The filters of every rule, read once per build: a plain id, {@code @mod} and {@code #tag} map to the first rule
+     * that names them, wildcards are compiled once. An item's rule is the lowest rule number any of its keys has, so
+     * the first rule with a matching filter still wins, without testing every filter against every item (#56).
+     */
+    static final class FilterIndex {
+        private final Map<String, List<Integer>> ids = new HashMap<>(), mods = new HashMap<>(), tags = new HashMap<>();
+        private final List<Pattern> patterns = new ArrayList<>();
+        private final List<Integer> patternRules = new ArrayList<>();
+
+        /** {@code rules.get(i)} is the filter list of rule number i. */
+        FilterIndex(List<List<String>> rules) {
+            for (int i = 0; i < rules.size(); i++) {
+                for (String filter : rules.get(i)) {
+                    if (filter.startsWith("#")) tags.computeIfAbsent(filter.substring(1), k -> new ArrayList<>()).add(i);
+                    else if (filter.startsWith("@")) mods.computeIfAbsent(filter.substring(1), k -> new ArrayList<>()).add(i);
+                    else if (filter.indexOf('*') < 0) ids.computeIfAbsent(filter, k -> new ArrayList<>()).add(i);
+                    else {
+                        patterns.add(Pattern.compile(("\\Q" + filter + "\\E").replace("*", "\\E.*\\Q")));
+                        patternRules.add(i);
+                    }
+                }
+            }
+        }
+
+        /** Numbers of every rule that has a matching filter, ascending. {@code id} is the item's registry id. */
+        java.util.BitSet all(ItemStack stack, String id) {
+            java.util.BitSet hit = new java.util.BitSet();
+            List<Integer> r = ids.get(id);
+            if (r != null) r.forEach(hit::set);
+            int colon = id.indexOf(':');
+            if (colon >= 0 && !mods.isEmpty()) {
+                r = mods.get(id.substring(0, colon));
+                if (r != null) r.forEach(hit::set);
+            }
+            for (int i = 0; i < patterns.size(); i++) {
+                if (patterns.get(i).matcher(id).matches()) hit.set(patternRules.get(i));
+            }
+            if (!tags.isEmpty()) {
+                stack.typeHolder().tags().forEach(k -> {
+                    List<Integer> q = tags.get(k.location().toString());
+                    if (q != null) q.forEach(hit::set);
+                });
+            }
+            return hit;
+        }
+
+        /** Index of the first rule that matches the item, or -1. */
+        int first(ItemStack stack, String id) {
+            return all(stack, id).nextSetBit(0);
+        }
+    }
+
     private static void build(IJeiRuntime rt) {
         built = true;
         searchText = null;
@@ -213,22 +266,12 @@ public final class CollapsibleItems {
         if (rules.isEmpty()) return;
         Map<String, Found> byName = new LinkedHashMap<>();
         Collection<ItemStack> all = ListHiding.items();
+        FilterIndex index = new FilterIndex(rules.stream().map(Rule::filters).toList());
         for (ItemStack stack : all) {
             String id = BuiltInRegistries.ITEM.getKey(stack.getItem())
                 .toString();
-            for (Rule rule : rules) {
-                boolean hit = false;
-                for (String filter : rule.filters()) {
-                    if (matches(filter, stack, id)) {
-                        hit = true;
-                        break;
-                    }
-                }
-                if (hit) {
-                    byName.computeIfAbsent(rule.name(), Found::new).members.add(stack.copy());
-                    break;
-                }
-            }
+            int rule = index.first(stack, id);
+            if (rule >= 0) byName.computeIfAbsent(rules.get(rule).name(), Found::new).members.add(stack.copy());
         }
         for (Found f : byName.values()) {
             if (f.members.size() > 1) {
