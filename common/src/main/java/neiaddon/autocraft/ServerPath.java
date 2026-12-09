@@ -45,6 +45,10 @@ public final class ServerPath {
     static final int CHAIN_MAX_PIECES = 1024;
     static final long CHAIN_MAX_CRAFTS = 16384;
 
+    /** The chat line for a run at Tom's Simple Storage terminal that the server could not craft (see clicksAfterServer). */
+    static final String TOMS_CHAT = "§6[NEI Features] §eAutocrafting stopped: the server couldn't craft this recipe at the "
+        + "Tom's Simple Storage terminal (special recipes and an older NEI Features on the server can't; see the log).";
+
     /**
      * The chat line for a run that cannot go on by clicks because a crafting upgrade refills its grid from the
      * storage and its refill cannot be turned off (the setter is missing, or it never reads off). The start's refusal
@@ -402,7 +406,15 @@ public final class ServerPath {
         serverCraft = false;
         awaiting = false;
         waited = 0;
-        if (CraftSlots.refillsGrid(menu)) {
+        if (CraftServer.isTomsTerminal(menu)) {
+            // Tom's terminal refills its grid from its storage after every craft, so clicks can't count the crafts
+            NeiAddon.LOGGER.info("Autocrafting: the server could not craft at the Tom's Simple Storage terminal, stopping");
+            if (mc.player != null) {
+                mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(TOMS_CHAT));
+            }
+            cleaned.clear();
+            resumeAfterSync = Phase.CLEANUP;
+        } else if (CraftSlots.refillsGrid(menu)) {
             if (Runner.turnRefillOff(CraftSlots.craftingUpgrade(menu))) {
                 NeiAddon.LOGGER.info("Autocrafting: the crafting upgrade's refill is turned off, the clicks go on after the wait");
                 resumeAfterSync = Phase.NEXT;

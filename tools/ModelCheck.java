@@ -23,6 +23,7 @@ import net.minecraft.world.item.ItemStack;
 
 /**
  * Checks the recipe-tree model against stand-in Minecraft classes:
+ * Only the 1.20.1 tree has tools/stubs1201; in this tree run-checks.sh reports ModelCheck as KNOWN.
  *
  * <pre>
  * python3 tools/make_stubs.py /tmp/stubcheck/src
