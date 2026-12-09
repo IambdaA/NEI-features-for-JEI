@@ -87,6 +87,13 @@ final class Visits {
      */
     static String missingFor(String recipeId) {
         if (math == null) return "no chain";
+        String shortOf = shortFor(recipeId);
+        return shortOf.isEmpty() ? "nothing short here, the viewer refused the fill itself" : shortOf;
+    }
+
+    /** What {@link #missingFor} names as short, or an empty text when nothing is (or there is no chain). */
+    static String shortFor(String recipeId) {
+        if (math == null) return "";
         Map<String, Long> have = new HashMap<>();
         for (Map.Entry<String, Long> e : inventory().entrySet()) {
             have.merge(plainId(e.getKey()), e.getValue(), Long::sum);
@@ -103,7 +110,7 @@ final class Visits {
             if (shortOf.length() > 0) shortOf.append(", ");
             shortOf.append("short ").append(ingredient.factor - got).append('x').append(plainId(ingredient.item)).append(" (have ").append(got).append(')');
         }
-        return shortOf.length() == 0 ? "nothing short here, the viewer refused the fill itself" : shortOf.toString();
+        return shortOf.toString();
     }
 
     /**

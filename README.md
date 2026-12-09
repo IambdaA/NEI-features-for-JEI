@@ -60,7 +60,8 @@ Not in NEI:
   still needs (orange; Highlight Chain Items in the settings)
 - G in cheat mode gives everything a crafting chain is missing, tools included
 - Autocrafting on the server in one tick (with the mod there), in AE2 crafting terminals (from the network), Tinkers'
-  Crafting Station, Sophisticated Storage's crafting upgrade and Ars Nouveau's storage lectern
+  Crafting Station, Sophisticated Storage's crafting upgrade, Ars Nouveau's storage lectern and a Tom's Simple Storage
+  crafting terminal (needs the mod on the server; not tested in game yet)
 - AE2 and Refined Storage: bookmarks and tooltips show how many the network holds; T types an item into the AE2
   terminal's search
 - EMI support: the bookmark panel, favorites, recipe trees, autocrafting and the recipe search work with EMI's
@@ -224,7 +225,7 @@ When a run ends short, chat names the recipes that came up short, how many were 
 - With the mod on the server too (single player included), the whole chain goes to the server in one request (several
   for very long chains) and the server crafts it in one tick, so lag can't break a run. This works at a crafting table,
   the inventory's 2x2 grid, a Tinkers' Crafting Station (a chest beside it counts as storage), an AE2 crafting terminal
-  (wireless ones too), a Sophisticated Storage or Backpacks crafting upgrade and an Ars Nouveau storage lectern.
+  (wireless ones too), a Sophisticated Storage or Backpacks crafting upgrade, an Ars Nouveau storage lectern and a Tom's Simple Storage crafting terminal (the last needs the mod on the server and is not tested in game yet).
 - Anywhere else, or on a server without the mod, it crafts by clicks: it moves the ingredients with JEI's recipe transfer
   and crafts as many sets at once as fit. JEI must be installed on the server in multiplayer.
 - It works at any crafting table JEI can fill, such as Tinkers' Crafting Station and Sophisticated Storage's crafting
