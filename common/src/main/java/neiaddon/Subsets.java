@@ -198,6 +198,7 @@ public final class Subsets {
         Tag favorites = child(root, "Favorites");
         Tag manual = child(favorites, "Manual");
         List<CustomRule> custom = customRules(rootTags);
+        CollapsibleItems.FilterIndex customIndex = new CollapsibleItems.FilterIndex(custom.stream().map(CustomRule::filters).toList());
         Set<String> favoriteBases = new HashSet<>();
         try {
             for (String id : Favorites.itemIds()) {
@@ -268,14 +269,8 @@ public final class Subsets {
             if (!custom.isEmpty()) {
                 String id = BuiltInRegistries.ITEM.getKey(item)
                     .toString();
-                for (CustomRule rule : custom) {
-                    for (String filter : rule.filters()) {
-                        if (CollapsibleItems.matches(filter, s, id)) {
-                            add(rule.tag(), e);
-                            break;
-                        }
-                    }
-                }
+                java.util.BitSet hit = customIndex.all(s, id);
+                for (int i = hit.nextSetBit(0); i >= 0; i = hit.nextSetBit(i + 1)) add(custom.get(i).tag(), e);
             }
                     } catch (RuntimeException | LinkageError ex) {
                 if (!warned) {

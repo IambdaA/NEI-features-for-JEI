@@ -10,29 +10,6 @@ group = mod_group_id
 sourceSets.main.java.srcDir '../common/src/main/java'
 sourceSets.main.resources.srcDir '../common/src/main/resources'
 
-// Test driver (src/smoketest + ../common/src/smoketest/java): its own jar for test copies of Prism instances, never part of the
-// published mod. ./gradlew :fabric:remapSmoketestJar -> fabric/build/libs/neiaddon-smoketest-fabric-<mc>-<version>.jar
-sourceSets {
-    smoketest {
-        java.srcDir '../common/src/smoketest/java'
-        resources.srcDir '../common/src/smoketest/resources' // its mixin config (neiaddon_smoketest.mixins.json)
-        compileClasspath += main.compileClasspath
-        runtimeClasspath += main.runtimeClasspath
-    }
-}
-def smoketestJar = tasks.register('smoketestJar', Jar) {
-    from sourceSets.smoketest.output
-    archiveBaseName = "${mod_id}-smoketest-fabric-${minecraft_version}"
-    archiveClassifier = 'dev'
-    destinationDirectory = layout.buildDirectory.dir('devlibs')
-}
-tasks.register('remapSmoketestJar', net.fabricmc.loom.task.RemapJarTask) {
-    dependsOn smoketestJar
-    inputFile = smoketestJar.flatMap { it.archiveFile }
-    archiveBaseName = "${mod_id}-smoketest-fabric-${minecraft_version}"
-    archiveClassifier = ''
-}
-
 repositories {
     maven {
         name = 'BlameJared'
