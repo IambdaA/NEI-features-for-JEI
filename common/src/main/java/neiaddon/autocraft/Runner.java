@@ -95,14 +95,18 @@ public final class Runner {
 
     /** Logged once: the lectern's storage could not be counted. */
     private static boolean lecternStoredWarned;
+    /** Logged once: Tom's terminal's storage could not be counted. */
+    private static boolean tomsStoredWarned;
 
     /**
      * Adds the items of Ars Nouveau's crafting lectern storage, the selected tab's, which the server's fill and the
      * lectern's own JEI transfer take from. They are not among the menu's slots, so they are read from the menu's
-     * {@code itemList} by reflection. A failure counts nothing and is logged once.
+     * {@code itemList} by reflection. A failure counts nothing and is logged once. Tom's Simple Storage's crafting
+     * terminal is counted the same way: its {@code itemList} holds the storage's items as well.
      */
     static void addLecternStored(AbstractContainerMenu menu, Map<String, Long> items) {
-        if (!CraftServer.isLectern(menu)) return;
+        boolean toms = CraftServer.isTomsTerminal(menu);
+        if (!toms && !CraftServer.isLectern(menu)) return;
         try {
             if (!(menu.getClass().getField("itemList").get(menu) instanceof List<?> stored)) return;
             Method getStack = null;
@@ -120,7 +124,12 @@ public final class Runner {
             }
             counted.forEach((id, n) -> items.merge(id, n, Long::sum));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            if (!lecternStoredWarned) {
+            if (toms) {
+                if (!tomsStoredWarned) {
+                    tomsStoredWarned = true;
+                    NeiAddon.LOGGER.warn("Could not count the items of the Tom's Simple Storage terminal's storage", e);
+                }
+            } else if (!lecternStoredWarned) {
                 lecternStoredWarned = true;
                 NeiAddon.LOGGER.warn("Could not count the items of the Ars Nouveau crafting lectern's storage", e);
             }
@@ -144,8 +153,17 @@ public final class Runner {
             && (open.getClass() == net.minecraft.world.inventory.CraftingMenu.class
                 || open.getClass() == net.minecraft.world.inventory.InventoryMenu.class);
         boolean onServer = (Ae2Crafting.isTerminal(open) || vanillaGrid || CraftServer.isStation(open)
-            || CraftSlots.hasCraftingUpgrade(open) || CraftServer.isLectern(open))
+            || CraftSlots.hasCraftingUpgrade(open) || CraftServer.isLectern(open)
+            || CraftServer.isTomsTerminal(open))
             && ClientPlatform.get().canSendToServer(Craft.CraftRequest.TYPE);
+        if (!onServer && CraftServer.isTomsTerminal(open)) {
+            // the terminal refills its grid from its storage after every craft: the clicks can't count the crafts
+            NeiAddon.LOGGER.info("Autocrafting not started: Tom's Simple Storage terminal and the server has no NEI Features");
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player != null) mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                "§6[NEI Features] §eAutocrafting at Tom's Simple Storage terminals needs this mod on the server."));
+            return false;
+        }
         if (Ae2Crafting.isTerminal(open)
             && (Ae2Crafting.broken() || CraftSlots.grid(open).isEmpty() || Ae2Crafting.networkItems(McCompat.screen()) == null)) {
             // without the grid or the network's items the chain would be planned wrong
@@ -597,8 +615,9 @@ public final class Runner {
                 sendServerCraft(recipeId, vanilla);
                 return true;
             }
-            // no vanilla recipe for this visit: clicks follow, and with a refilling upgrade its refill goes off for them
-            if (CraftSlots.refillsGrid(menu)) {
+            // no vanilla recipe for this visit: clicks follow, and with a refilling upgrade its refill goes off for them.
+            // Tom's terminal refills its grid too, so the run stops there (see clicksAfterServer)
+            if (CraftSlots.refillsGrid(menu) || CraftServer.isTomsTerminal(menu)) {
                 clicksAfterServer(mc);
                 return true;
             }

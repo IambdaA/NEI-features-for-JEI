@@ -117,6 +117,14 @@ public final class CraftServer {
     private static final int LECTERN_CELLS = 9;
     private static final int LECTERN_SLOTS = 46;
 
+    /** Tom's Simple Storage's crafting terminal: its menu and its block entity, by class name (see {@link #isTomsTerminal}). */
+    private static final String TOMS_MENU = "com.tom.storagemod.menu.CraftingTerminalMenu";
+    private static final String TOMS_TILE = "com.tom.storagemod.block.entity.CraftingTerminalBlockEntity";
+    private static final String TOMS_STORED = "com.tom.storagemod.inventory.StoredItemStack";
+    /** The terminal's slots in order: its result (0), its 3x3 cells (1-9), the player's 36 slots (10-45), the offhand (46). */
+    private static final int TOMS_CELLS = 9;
+    private static final int TOMS_SLOTS = 46;
+
     /** Per player: {last request's tick, start of the rate window, requests in the window}. */
     private static final Map<UUID, long[]> LIMITS = new HashMap<>();
     /** The server the one warning was logged for (an integrated server starts again in the same game run). */
@@ -125,6 +133,8 @@ public final class CraftServer {
     private static MinecraftServer storageWarnedFor;
     /** The same for the lectern's path. */
     private static MinecraftServer lecternWarnedFor;
+    /** The same for Tom's terminal's path. */
+    private static MinecraftServer tomsWarnedFor;
 
     private CraftServer() {}
 
@@ -170,6 +180,23 @@ public final class CraftServer {
     public static boolean isLectern(AbstractContainerMenu menu) {
         if (!named(menu, LECTERN_MENU) || menu.slots.size() != LECTERN_SLOTS) return false;
         for (int i = 0; i <= LECTERN_CELLS; i++) {
+            if (!menu.slots.get(i).isActive()) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether the menu is Tom's Simple Storage's crafting terminal (the block and the wireless terminal share the menu)
+     * as the server crafts at it: the menu's class name (or a subclass's), 46 slots (47 with the offhand slot after
+     * them), a result slot first and the nine cells active. Read by name and slot layout on both sides; the server
+     * checks the block entity and the slots' containers as well.
+     */
+    public static boolean isTomsTerminal(AbstractContainerMenu menu) {
+        if (!named(menu, TOMS_MENU)) return false;
+        int size = menu.slots.size();
+        if (size != TOMS_SLOTS && size != TOMS_SLOTS + 1) return false;
+        if (!(menu.slots.get(0) instanceof ResultSlot)) return false;
+        for (int i = 0; i <= TOMS_CELLS; i++) {
             if (!menu.slots.get(i).isActive()) return false;
         }
         return true;
@@ -235,6 +262,15 @@ public final class CraftServer {
         if (lecternWarnedFor == server) return;
         lecternWarnedFor = server;
         String text = "Server-side autocrafting at an Ars Nouveau crafting lectern failed: {}";
+        if (cause == null) NeiAddon.LOGGER.warn(text, what);
+        else NeiAddon.LOGGER.warn(text, what, cause);
+    }
+
+    /** Logs that Tom's terminal's server path failed, once per server start. {@code cause} may be null. */
+    private static void tomsWarn(MinecraftServer server, String what, Throwable cause) {
+        if (tomsWarnedFor == server) return;
+        tomsWarnedFor = server;
+        String text = "Server-side autocrafting at a Tom's Simple Storage crafting terminal failed: {}";
         if (cause == null) NeiAddon.LOGGER.warn(text, what);
         else NeiAddon.LOGGER.warn(text, what, cause);
     }
@@ -332,8 +368,8 @@ public final class CraftServer {
                         // (nothing is deleted). A vanilla take counts; the station's only when its result arrived.
                         if (!job.station || job.stationGained() >= job.stationMade.getCount()) job.crafted++;
                         if (job.menu != null) job.menu.broadcastChanges();
-                    } else if (!job.ae2 && !job.lectern) {
-                        // the AE2 terminal and the lectern keep their grids as they are (the next fill clears them)
+                    } else if (!job.ae2 && !job.lectern && !job.toms) {
+                        // the AE2 terminal, the lectern and Tom's terminal keep their grids as they are (the next fill clears them)
                         job.restoreGrid();
                     }
                 } catch (RuntimeException | LinkageError ignored) {
@@ -341,11 +377,11 @@ public final class CraftServer {
                 }
                 answer = new ChainAnswer(job.crafted, Reason.ERROR, null);
             }
-            if (job.ae2 || job.lectern) syncMenu = job.menu;
+            if (job.ae2 || job.lectern || job.toms) syncMenu = job.menu;
             answers.add(answer);
             if (answer.reason() != Reason.DONE) break;
         }
-        // The AE2 and lectern paths send no sync of their own after a step: one sync of the menu at the end of the
+        // The AE2, lectern and Tom's paths send no sync of their own after a step: one sync of the menu at the end of the
         // request (the steps' own broadcast is for vanilla menus)
         if (syncMenu != null) syncMenu.broadcastChanges();
         return answers;
@@ -436,6 +472,17 @@ public final class CraftServer {
         private Object lecternTile;
         private String lecternTab;
         private boolean lecternTaking;
+        /** Whether the open menu is Tom's Simple Storage's crafting terminal (see {@link CraftServer#isTomsTerminal}). */
+        boolean toms;
+        /** Tom's: the block entity the menu crafts for, whether a take is running, and its methods (see readToms). */
+        private Object tomsTile;
+        private boolean tomsTaking;
+        private Method tomsPull;
+        private Method tomsPush;
+        private Method tomsStacks;
+        private Method tomsSet;
+        private Method tomsActual;
+        private java.lang.reflect.Constructor<?> tomsStored;
         /** The asked-for recipe with its id, for the result container's setRecipeUsed and the lectern's check. */
         private RecipeHolder<?> holder;
 
@@ -463,9 +510,10 @@ public final class CraftServer {
             ae2 = !station && Ae2CraftServer.isTerminal(menu);
             sophisticated = !station && !ae2 && isStorageMenu(menu);
             lectern = !station && !ae2 && !sophisticated && isLectern(menu);
+            toms = !station && !ae2 && !sophisticated && !lectern && isTomsTerminal(menu);
             if (menu.containerId != containerId || player.isSpectator()
                 || !player.isAlive() || player.isRemoved() || !menu.stillValid(player)
-                || !station && !ae2 && !sophisticated && !lectern && menu.getClass() != CraftingMenu.class
+                || !station && !ae2 && !sophisticated && !lectern && !toms && menu.getClass() != CraftingMenu.class
                 && menu.getClass() != InventoryMenu.class) {
                 return answer(Reason.UNSUPPORTED_MENU, null);
             }
@@ -480,6 +528,7 @@ public final class CraftServer {
             if (ae2) return runAe2(server, recipe, level);
             if (sophisticated) return runStorage(server, recipe, level);
             if (lectern) return runLectern(server, recipe, level);
+            if (toms) return runToms(server, recipe, level);
 
             List<Slot> gridSlots = new ArrayList<>();
             List<Slot> inventorySlots = new ArrayList<>();
@@ -997,6 +1046,256 @@ public final class CraftServer {
             // holder its lookup found), the same object this request's holder has, so the same object is the same
             // recipe. After a reload the two differ until the lectern looks again, which stops the step.
             return current != null && current == recipe;
+        }
+
+
+        /**
+         * Tom's Simple Storage's crafting terminal (see {@link CraftServer#isTomsTerminal}). Built like
+         * {@link #runLectern}: the grid and the result belong to the terminal's block entity, and its storage is not
+         * among the menu's slots. The fill is our own, so the run's preferred items are honoured: the grid goes into
+         * the storage, then each cell of the recipe's layout takes one item, from the storage (a live pull), else from
+         * the player's inventory. The take is the vanilla take; the result slot's onTake makes the terminal craft, but
+         * only while its current recipe is this one, so that is checked first. The terminal refills the emptied cells
+         * from its storage itself. When the step ends, the grid goes back into the storage and only what the storage
+         * refuses goes to the player. A failure before the first take is UNSUPPORTED_MENU, a later one ERROR.
+         */
+        private ChainAnswer runToms(MinecraftServer server, CraftingRecipe recipe, Level level) {
+            boolean read = false;
+            try {
+                if (!menu.getCarried().isEmpty() || !readToms()) return answer(Reason.UNSUPPORTED_MENU, null);
+                read = true;
+                if (!fits(recipe, STATION_SIDE, STATION_SIDE)) return answer(Reason.BAD_RECIPE, null);
+                Ingredient[] target = layout(recipe, STATION_SIDE, STATION_SIDE);
+                if (target == null || countFilled(target) == 0) return answer(Reason.BAD_RECIPE, null);
+                ItemStack expected = resultOf(recipe, level);
+
+                Set<Item> preferred = new HashSet<>();
+                for (Identifier id : step.preferred()) {
+                    BuiltInRegistries.ITEM.getOptional(id).ifPresent(preferred::add);
+                }
+                int times = Math.max(1, Math.min(step.times(), Craft.MAX_TIMES));
+                ItemStack[][] candidates = candidates(target, preferred);
+
+                while (crafted < times) {
+                    ItemStack shown = showing(recipe, grid, level);
+                    if (!agrees(shown, resultSlot.getItem())) {
+                        // the grid is not the recipe's yet: it goes into the storage (what the storage refuses goes to
+                        // the player, and the step stops if anything is left), then the cells are filled
+                        gridToStorage();
+                        gridToInventory(grid);
+                        for (Slot cell : grid) {
+                            if (!cell.getItem().isEmpty()) return answer(Reason.INVENTORY_FULL, null);
+                        }
+                        fillToms(target, candidates, preferred);
+                        shown = showing(recipe, grid, level);
+                        if (!agrees(shown, resultSlot.getItem())) return notShown(target, grid);
+                    }
+                    if (!expected.isEmpty()
+                        && (!ItemStack.isSameItem(shown, expected) || shown.getCount() != expected.getCount())) {
+                        return answer(Reason.RESULT_CHANGED, null);
+                    }
+                    // vanilla's own check: with doLimitedCrafting on, only recipes the player has unlocked
+                    if (!(resultSlot.container instanceof ResultContainer results)
+                        || !results.setRecipeUsed(player, holder)) {
+                        return answer(Reason.RESULT_CHANGED, null);
+                    }
+                    setResult(shown);
+                    if (!roomFor(shown)) return answer(Reason.INVENTORY_FULL, null);
+                    // the terminal's craft does nothing without its current recipe, which would hand out the result
+                    // for free
+                    if (!tomsCurrent(recipe)) {
+                        return answer(crafted == 0 ? Reason.UNSUPPORTED_MENU : Reason.RESULT_CHANGED, null);
+                    }
+                    tomsTaking = true;
+                    boolean moved = take(level);
+                    tomsTaking = false;
+                    if (!moved) return answer(Reason.INVENTORY_FULL, null);
+                    crafted++;
+                }
+                return answer(Reason.DONE, null);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                tomsWarn(server, "the terminal's craft path threw", e);
+                boolean took = tomsTaking;
+                tomsTaking = false;
+                // a take whose result reached the inventory counts, as the vanilla take's does
+                if (tookResult) {
+                    crafted++;
+                    tookResult = false;
+                }
+                return answer(crafted == 0 && !took ? Reason.UNSUPPORTED_MENU : Reason.ERROR, null);
+            } finally {
+                // the grid goes back into the storage it was refilled from; only what the storage refuses goes to the
+                // player
+                if (read) {
+                    try {
+                        gridToStorage();
+                        gridToInventory(grid);
+                    } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                        tomsWarn(server, "putting the terminal's grid back threw", e);
+                    }
+                }
+            }
+        }
+
+        /**
+         * Finds the terminal's block entity (the menu's {@code te}) and checks the menu's slots against it: the result
+         * (slot 0) on the block entity's result container, the nine cells (1-9) on its crafting container in order,
+         * the player's 36 slots after them, and an optional last slot that is the player's offhand. Also looks up the
+         * methods the fill needs. Sets the grid, the result, the inventory and the block entity. False when any of
+         * that does not hold.
+         */
+        private boolean readToms() throws ReflectiveOperationException {
+            Object tile = field(menu, "te");
+            if (!named(tile, TOMS_TILE) || !isTomsTerminal(menu)) return false;
+            if (!(reflect(tile, "getCraftingInv") instanceof CraftingContainer crafting)
+                || crafting.getWidth() != STATION_SIDE || crafting.getHeight() != STATION_SIDE) {
+                return false;
+            }
+            if (!(reflect(tile, "getCraftResult") instanceof ResultContainer results)) return false;
+            Slot result = menu.slots.get(0);
+            if (!(result instanceof ResultSlot) || result.container != results) return false;
+            List<Slot> cells = new ArrayList<>(TOMS_CELLS);
+            for (int i = 0; i < TOMS_CELLS; i++) {
+                Slot slot = menu.slots.get(i + 1);
+                if (slot.container != crafting || slot.getContainerSlot() != i) return false;
+                cells.add(slot);
+            }
+            List<Slot> main = new ArrayList<>(MAIN_SLOTS);
+            boolean[] seen = new boolean[MAIN_SLOTS];
+            for (int i = TOMS_CELLS + 1; i < TOMS_SLOTS; i++) {
+                Slot slot = menu.slots.get(i);
+                int at = slot.getContainerSlot();
+                if (slot.container != player.getInventory() || at < 0 || at >= MAIN_SLOTS || seen[at]) return false;
+                seen[at] = true;
+                main.add(slot);
+            }
+            if (menu.slots.size() > TOMS_SLOTS) {
+                Slot offhand = menu.slots.get(TOMS_SLOTS);
+                if (offhand.container != player.getInventory() || offhand.getContainerSlot() != 40) return false;
+            }
+            Class<?> stored = tile.getClass().getClassLoader().loadClass(TOMS_STORED);
+            tomsStored = stored.getConstructor(ItemStack.class);
+            tomsPull = tile.getClass().getMethod("pullStack", stored, long.class);
+            tomsPush = tile.getClass().getMethod("pushStack", ItemStack.class);
+            tomsStacks = tile.getClass().getMethod("getStacks");
+            tomsSet = tile.getClass().getMethod("setCraftSlot", int.class, ItemStack.class);
+            tomsActual = stored.getMethod("getActualStack");
+            if (!ItemStack.class.isAssignableFrom(tomsPush.getReturnType())
+                || !ItemStack.class.isAssignableFrom(tomsActual.getReturnType())) {
+                return false;
+            }
+            grid = cells;
+            resultSlot = result;
+            inventory = main;
+            tomsTile = tile;
+            return true;
+        }
+
+        /** One live pull of the stack's item from the terminal's storage, or EMPTY when none came. */
+        private ItemStack tomsPullOne(ItemStack wanted) throws ReflectiveOperationException {
+            Object pulled = tomsPull.invoke(tomsTile, tomsStored.newInstance(wanted.copyWithCount(1)), 1L);
+            if (pulled == null) return ItemStack.EMPTY;
+            try {
+                ItemStack stack = (ItemStack) tomsActual.invoke(pulled);
+                return stack == null ? ItemStack.EMPTY : stack;
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                // the item has left the storage but can't be read back: the player gets what was asked for
+                tomsKeep(wanted.copyWithCount(1));
+                throw e;
+            }
+        }
+
+        /**
+         * Puts the stack into the player's inventory, then (what did not fit) back into the terminal's storage, and
+         * drops what is left, so a pulled item is never lost.
+         */
+        private void tomsKeep(ItemStack stack) {
+            if (stack.isEmpty()) return;
+            try {
+                insert(stack, false);
+            } catch (RuntimeException | LinkageError e) {
+                // the inventory write failed: the storage and the ground are tried below
+            }
+            if (!stack.isEmpty()) {
+                try {
+                    ItemStack rest = (ItemStack) tomsPush.invoke(tomsTile, stack.copy());
+                    stack.setCount(rest == null ? 0 : rest.getCount());
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                    // dropped below
+                }
+            }
+            if (!stack.isEmpty()) player.drop(stack, false);
+        }
+
+        /**
+         * The grid goes into the terminal's storage, one cell at a time. The cell is emptied first, so a throw can't
+         * leave the stack in both; what the storage refuses goes back into its cell (the caller sends it on to the
+         * player with gridToInventory).
+         */
+        private void gridToStorage() throws ReflectiveOperationException {
+            for (Slot cell : grid) {
+                ItemStack held = cell.getItem();
+                if (held.isEmpty()) continue;
+                ItemStack moving = held.copy();
+                cell.set(ItemStack.EMPTY);
+                ItemStack rest;
+                try {
+                    rest = (ItemStack) tomsPush.invoke(tomsTile, moving);
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                    if (cell.getItem().isEmpty()) cell.set(moving);
+                    else player.drop(moving, false);
+                    throw e;
+                }
+                if (rest != null && !rest.isEmpty()) {
+                    if (cell.getItem().isEmpty()) cell.set(rest);
+                    else player.drop(rest, false);
+                }
+            }
+        }
+
+        /**
+         * Fills each cell the recipe uses with one item: the candidates in order from the storage (a live pull), then
+         * any stored item the cell's ingredient accepts (damaged tools, items with components), then the player's
+         * inventory. A pulled item whose write into the cell fails goes to the player (see tomsKeep).
+         */
+        private void fillToms(Ingredient[] target, ItemStack[][] candidates, Set<Item> preferred)
+            throws ReflectiveOperationException {
+            for (int i = 0; i < target.length; i++) {
+                if (target[i] == null) continue;
+                ItemStack got = ItemStack.EMPTY;
+                for (ItemStack candidate : candidates[i]) {
+                    got = tomsPullOne(candidate);
+                    if (!got.isEmpty()) break;
+                }
+                if (got.isEmpty() && tomsStacks.invoke(tomsTile) instanceof Map<?, ?> stored) {
+                    for (Object key : new ArrayList<>(stored.keySet())) {
+                        ItemStack stack = (ItemStack) tomsActual.invoke(key);
+                        if (stack == null || stack.isEmpty() || !target[i].test(stack)) continue;
+                        got = tomsPullOne(stack);
+                        if (!got.isEmpty()) break;
+                    }
+                }
+                if (got.isEmpty()) {
+                    Slot from = pick(inventory, target[i], preferred, null);
+                    if (from != null) got = from.remove(1);
+                }
+                if (got.isEmpty()) continue;
+                try {
+                    tomsSet.invoke(tomsTile, i, got);
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                    tomsKeep(got);
+                    throw e;
+                }
+            }
+        }
+
+        /** Whether the terminal's current recipe (a private Optional of its block entity) is the requested one. */
+        private boolean tomsCurrent(CraftingRecipe recipe) throws ReflectiveOperationException {
+            // The terminal keeps the holder its recipe lookup found, and its value is the recipe manager's own object,
+            // the same one this request's holder has. After a reload the two differ until the terminal looks again,
+            // which stops the step.
+            return field(tomsTile, "currentRecipe") instanceof java.util.Optional<?> current
+                && current.isPresent() && current.get() instanceof RecipeHolder<?> now && now.value() == recipe;
         }
 
         /**
