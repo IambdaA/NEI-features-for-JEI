@@ -172,7 +172,7 @@ public final class JeiGive {
             .getItemStack();
         if (stack.isEmpty() || stack.get()
             .isEmpty()) return;
-        if (Minecraft.getInstance().hasShiftDown()) {
+        if (McCompat.shift()) {
             // NEI: Shift + click shows the recipes (left) or uses (right) instead of giving
             BookmarkPanel.showRecipes(stack.get(), button == 0 ? RecipeIngredientRole.OUTPUT : RecipeIngredientRole.INPUT);
             event.setCanceled(true);

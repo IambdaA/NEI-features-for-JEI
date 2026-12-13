@@ -1,5 +1,6 @@
 package neiaddon.fabric.mixin;
 
+import neiaddon.McCompat;
 import neiaddon.fabric.FabricEventsAccess;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;

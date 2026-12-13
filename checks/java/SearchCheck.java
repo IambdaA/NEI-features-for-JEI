@@ -6,10 +6,7 @@ import neiaddon.search.SearchQuery.Item;
 /**
  * Checks the NEI search language without Minecraft.
  *
- * <pre>
- * javac -d /tmp/scheck common/src/main/java/neiaddon/search/*.java tools/SearchCheck.java
- * java -cp /tmp/scheck SearchCheck
- * </pre>
+ * Run by the build in every tree (shared/gradle/checks.gradle; on its own: ./gradlew neiChecks).
  */
 public class SearchCheck {
 

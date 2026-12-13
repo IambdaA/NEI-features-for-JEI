@@ -52,9 +52,22 @@ public final class RecipeData {
         if (fluid != null) return fluid;
         String subtyped = StackIds.subtypeId(stack);
         if (subtyped != null) return subtyped;
-        return BuiltInRegistries.ITEM.getKey(stack.getItem())
-            .toString();
+        return itemId(stack.getItem());
     }
+
+    /** The item's registry id as text, built once per item. */
+    public static String itemId(net.minecraft.world.item.Item item) {
+        String id = ITEM_IDS.get(item);
+        if (id == null) {
+            id = BuiltInRegistries.ITEM.getKey(item)
+                .toString();
+            ITEM_IDS.put(item, id);
+        }
+        return id;
+    }
+
+    /** Item ids as text, built once per item (idOf runs per slot in scans and per frame in highlights). */
+    private static final java.util.Map<net.minecraft.world.item.Item, String> ITEM_IDS = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * The result the recipe is known by (its icon in the bookmarks): the first one that is not chanced, else the first

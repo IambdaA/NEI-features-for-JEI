@@ -71,7 +71,8 @@ public final class CraftSlots {
         // AE2's crafting terminal: JEI may not know the screen
         Slot ae2 = Ae2Crafting.output(menu);
         if (ae2 != null) return ae2;
-        if (!jeiCanCraft(menu)) return null;
+        // Tinkers' Crafting Station: the server crafts there even when no recipe viewer offers a transfer for it (#57)
+        if (!CraftServer.isStation(menu) && !jeiCanCraft(menu)) return null;
         for (Slot slot : menu.slots) {
             if (isResult(slot)) return slot;
         }

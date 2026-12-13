@@ -7,13 +7,21 @@ import net.minecraft.client.gui.components.ChatComponent;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 
-/** The bits of the client API that differ between Minecraft versions. This is the 26.1.x copy (src/mc26_1). */
+/**
+ * The client calls that differ between Minecraft versions, so the code that uses them reads the same in every version.
+ * A difference used in one place stays there as an //#if block; one used in many places belongs here.
+ */
 public final class McCompat {
 
     private McCompat() {}
 
+    /** The open screen, or null. */
     public static Screen screen() {
         return Minecraft.getInstance().screen;
+    }
+
+    static void setScreen(Screen screen) {
+        Minecraft.getInstance().setScreen(screen);
     }
 
     /**
@@ -21,11 +29,28 @@ public final class McCompat {
      * contexts and modifiers, which these mappings do not use; vanilla's own check works the same on every loader).
      */
     static boolean matches(KeyMapping mapping, InputConstants.Key key) {
-        return key.getType() == InputConstants.Type.KEYSYM && mapping.matches(new KeyEvent(key.getValue(), 0, 0));
+        return key.getType() == InputConstants.Type.KEYSYM && mapping.matches(new KeyEvent(key.getValue(), 0, 0
+            ));
     }
 
-    static void setScreen(Screen screen) {
-        Minecraft.getInstance().setScreen(screen);
+    /** The partial tick of the frame being drawn (26.4 no longer passes it to the draw methods). */
+    public static float partialTick() {
+        return 0f;
+    }
+
+    /** Whether Shift is held. */
+    public static boolean shift() {
+        return Minecraft.getInstance().hasShiftDown();
+    }
+
+    /** Whether Ctrl (Cmd on a Mac) is held. */
+    public static boolean ctrl() {
+        return Minecraft.getInstance().hasControlDown();
+    }
+
+    /** Whether Alt is held. */
+    public static boolean alt() {
+        return Minecraft.getInstance().hasAltDown();
     }
 
     static ChatComponent chat() {

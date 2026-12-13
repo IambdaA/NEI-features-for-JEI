@@ -6,15 +6,15 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
-import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.FormattedCharSequence;
 import neiaddon.event.EventPriority;
 import neiaddon.event.SubscribeEvent;
 import neiaddon.event.ScreenEvent;
-import org.joml.Matrix3x2fStack;
 import neiaddon.platform.ClientPlatform;
 
 /**
@@ -26,17 +26,23 @@ public final class ConfigButton {
 
     private ConfigButton() {}
 
+    /** Is N drawn: the screen has the list's buttons, even while the list is hidden (Ctrl+O), when N alone stays. */
     private static boolean visible(Screen s) {
-        return s != null && BookmarkPanel.supports(s) && NeiAddon.clientReady && Calculator.runtime != null
-            && Calculator.runtime.getIngredientListOverlay()
-                .isListDisplayed();
+        return s != null && BookmarkPanel.supports(s) && NeiAddon.clientReady && Calculator.runtime != null;
     }
 
-    private static final String[] LABELS = { "N", "S" };
-    private static final String[] TIPS = { "NEI Features Options", "Subsets" };
-    private static final String[] MODES = { "Recipe Mode", "Utility Mode", "Cheat Mode" };
+    /** Is JEI's item list on: S, the top subsets button and JEI's own buttons go with it. */
+    private static boolean listOn() {
+        return JeiAreas.listShown();
+    }
+
+    /** Lang keys, looked up where they are drawn (the language can change while the game runs). */
+    private static final String[] LABELS = { "neiaddon.configbutton.label_options", "neiaddon.configbutton.label_subsets" };
+    private static final String[] TIPS = { "neiaddon.configbutton.tip_options", "neiaddon.configbutton.tip_subsets" };
+    private static final String[] MODES = { "neiaddon.options.inventory.cheat_mode.recipe_mode", "neiaddon.options.inventory.cheat_mode.utility_mode",
+        "neiaddon.options.inventory.cheat_mode.cheat_mode" };
     /** The top subsets button: NEI's name, 150 x 16, centred at the top of the screen. */
-    private static final String TOP_LABEL = "Item Subsets";
+    private static final String TOP_LABEL = "neiaddon.configbutton.top_label";
     private static final int TOP_W = 150;
     private static final int TOP_H = 16;
     private static final int TOP_Y = 2;
@@ -46,32 +52,33 @@ public final class ConfigButton {
     /** NEI's options button tooltip: its name, the cheat mode (gold: utility, red: cheat) and how to change it. */
     private static List<FormattedCharSequence> tipLines(int button) {
         if (button == 1) {
-            return List.of(Component.literal(TIPS[1])
+            return List.of(Lang.text(TIPS[1])
                 .getVisualOrderText(),
-                Component.literal("Show or hide items by type, mod and creative tab")
+                Lang.text("neiaddon.configbutton.subsets_tip")
                     .withStyle(ChatFormatting.GRAY)
                     .getVisualOrderText());
         }
         int mode = Math.max(0, Math.min(AddonConfig.CHEAT_MODE.get(), 2));
         ChatFormatting color = mode == 1 ? ChatFormatting.GOLD : mode == 2 ? ChatFormatting.RED : ChatFormatting.WHITE;
-        return List.of(Component.literal(TIPS[0])
+        return List.of(Lang.text(TIPS[0])
             .getVisualOrderText(),
-            Component.literal(MODES[mode])
+            Lang.text(MODES[mode])
                 .withStyle(color)
                 .getVisualOrderText(),
-            Component.literal("Ctrl-click here to cycle between Recipe, Utility, and Cheat Mode.")
+            Lang.text("neiaddon.configbutton.cycle_hint")
                 .withStyle(color)
                 .getVisualOrderText());
     }
 
     /**
-     * The top subsets button's rectangle when it is drawn on this screen: the Top position, a container whose window
+     * The top subsets button's rectangle when it is drawn on this screen: the Top position, a screen whose window
      * starts more than 20 px below the screen top, and no other mod's widget where it would be. Otherwise null.
      */
     static Rect2i topRect(Screen s) {
-        if (!AddonConfig.SUBSETS.get() || AddonConfig.SUBSETS_POSITION.get() != 1) return null;
-        if (!(s instanceof AbstractContainerScreen<?> c)) return null;
-        if (ClientPlatform.get()
+        if (!AddonConfig.SUBSETS.get() || AddonConfig.SUBSETS_POSITION.get() != 1 || !listOn()) return null;
+        if (!BookmarkPanel.supports(s)) return null;
+        // a container's window must leave room above it; JEI's recipe screen (no container) has its category tabs lower down
+        if (s instanceof AbstractContainerScreen<?> c && ClientPlatform.get()
             .containerBounds(c)[1] <= TOP_ROOM) return null;
         Rect2i r = new Rect2i((s.width - TOP_W) / 2, TOP_Y, TOP_W, TOP_H);
         for (Rect2i w : ScreenAreas.widgets(s)) {
@@ -83,7 +90,7 @@ public final class ConfigButton {
 
     /** Is the S button drawn: the subsets setting is on and the top button is not in its place. */
     private static boolean sShown(Screen s) {
-        return AddonConfig.SUBSETS.get() && topRect(s) == null;
+        return AddonConfig.SUBSETS.get() && listOn() && topRect(s) == null;
     }
 
     /** How many buttons the N row has: N, and S when it is drawn. */
@@ -106,6 +113,7 @@ public final class ConfigButton {
      */
     private static int startX() {
         Screen s = McCompat.screen();
+        if (cornerMode(s)) return JeiButtons.cornerX();
         int x = JeiButtons.configX();
         if (s == null) return x;
         int y = JeiButtons.configY(s.height);
@@ -126,6 +134,50 @@ public final class ConfigButton {
         return x;
     }
 
+    /**
+     * With only JEI: the N (and S) buttons sit in the bottom left corner and JEI's buttons follow them, as in NEI. The corner
+     * is kept free by moving JEI's buttons ({@link JeiButtons#placeButtons}). Not with EMI
+     * (EMI keeps its buttons first) and not when another mod's widget sits in the corner.
+     */
+    static boolean cornerMode(Screen s) {
+        if (s == null || !visible(s)) return false;
+        // list hidden (Ctrl+O): JEI's buttons are gone, N takes the corner
+        if (!listOn()) return true;
+        if (!JeiButtons.canMove()) return false;
+        Rect2i corner = cornerRect(s);
+        for (Rect2i r : ScreenAreas.widgets(s)) {
+            if (r.getX() < corner.getX() + corner.getWidth() && corner.getX() < r.getX() + r.getWidth()
+                && r.getY() < corner.getY() + corner.getHeight() && corner.getY() < r.getY() + r.getHeight()) return false;
+        }
+        return true;
+    }
+
+    private static Rect2i cornerRect(Screen s) {
+        int size = JeiButtons.size();
+        return new Rect2i(JeiButtons.cornerX(), s.height - JeiButtons.cornerX() - size, count(s) * (size + 2) - 2, size);
+    }
+
+    /** How far JEI's buttons move right to leave the corner to N and S. */
+    private static int cornerShift(Screen s) {
+        return count(s) * (JeiButtons.size() + 2);
+    }
+
+    /** Keeps JEI's two bottom-left buttons where {@link #cornerMode} wants them: right of N and S, or back where JEI put them. */
+    private static void placeJeiButtons() {
+        Screen s = McCompat.screen();
+        JeiButtons.placeButtons(cornerMode(s) ? JeiButtons.cornerX() + cornerShift(s) : -1);
+    }
+
+    /**
+     * The bottom-left button row (JEI's or EMI's buttons, then N and S while they are drawn): its top and its right edge,
+     * for the bookmark page bar to go beside it ({@link BookmarkPanel#layout}).
+     */
+    static int[] row(Screen s) {
+        int y = JeiButtons.configY(s.height);
+        int right = cornerMode(s) ? (listOn() ? JeiButtons.lastRight() : JeiButtons.cornerX() + JeiButtons.size()) : visible(s) ? buttonX(count(s) - 1) + JeiButtons.size() : startX() - 2;
+        return new int[] { y, right };
+    }
+
     private static boolean inside(Rect2i r, double mx, double my) {
         return mx >= r.getX() && mx < r.getX() + r.getWidth() && my >= r.getY() && my < r.getY() + r.getHeight();
     }
@@ -138,6 +190,11 @@ public final class ConfigButton {
         return sShown(s) && over(s, mx, my) == 1;
     }
 
+    /** Over one of the row's buttons (N, S, ...): the bookmark panel leaves such a click alone. */
+    static boolean overButton(Screen s, double mx, double my) {
+        return visible(s) && over(s, mx, my) >= 0;
+    }
+
     private static int over(Screen s, double mx, double my) {
         int y = JeiButtons.configY(s.height);
         if (my < y || my >= y + JeiButtons.size()) return -1;
@@ -147,13 +204,22 @@ public final class ConfigButton {
         return -1;
     }
 
+    /** #61: JEI's wrench button stays hidden (see {@link JeiButtons#hideConfigButton}); EMI draws no such button. */
+    @SubscribeEvent
+    static void onTick(neiaddon.event.ClientTickEvent.Post event) {
+        if (!NeiAddon.clientReady) return;
+        JeiButtons.hideConfigButton();
+        placeJeiButtons();
+    }
+
     @SubscribeEvent(priority = EventPriority.LOW)
     static void onForeground(ScreenEvent.Render.Foreground event) {
         Screen s = event.getScreen();
         if (!visible(s)) return;
+        placeJeiButtons();
         GuiGraphicsExtractor g = event.getGuiGraphics();
-        g.nextStratum();
-        Matrix3x2fStack pose = g.pose();
+        Pose.front(g);
+        Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.identity();
         try {
@@ -164,11 +230,14 @@ public final class ConfigButton {
             int hover = over(s, mx, my);
             if (top != null) {
                 BookmarkPanel.button(g, Minecraft.getInstance().font, top.getX(), top.getY(), top.getWidth(), top.getHeight(),
-                    TOP_LABEL, topHover);
+                    Lang.get(TOP_LABEL), topHover);
             }
             for (int i = 0; i < count(s); i++) {
                 BookmarkPanel.button(g, Minecraft.getInstance().font, buttonX(i), JeiButtons.configY(s.height), JeiButtons.size(),
-                    JeiButtons.size(), LABELS[i], hover == i);
+                    JeiButtons.size(), i == 0 ? "" : Lang.get(LABELS[i]), hover == i);
+            if (i == 0) {
+                wrench(g, buttonX(0), JeiButtons.configY(s.height), JeiButtons.size(), hover == 0);
+            }
             }
             if (topHover) {
                 g.setTooltipForNextFrame(Minecraft.getInstance().font,
@@ -207,7 +276,7 @@ public final class ConfigButton {
         }
         if (event.getButton() == 0) {
             clickSound();
-            if (Minecraft.getInstance().hasControlDown()) {
+            if (McCompat.ctrl()) {
                 // NEI: Ctrl + click on the options button cycles Recipe, Utility and Cheat Mode
                 AddonConfig.CHEAT_MODE.set((AddonConfig.CHEAT_MODE.get() + 1) % 3);
                 AddonConfig.CHEAT_MODE.save();
@@ -216,6 +285,24 @@ public final class ConfigButton {
             }
         }
         event.setCanceled(true);
+    }
+
+    /** NEI's own wrench sprites (nei_sprites.png, 32 x 32 each at x 64 / 96 / 128): grey in Recipe Mode, gold in Utility Mode, red in Cheat Mode. */
+    private static final Identifier SPRITES = Identifier.fromNamespaceAndPath(NeiAddon.MODID, "textures/nei_sprites.png");
+
+    /** The grey Recipe Mode wrench in the colours of EMI's hovered settings button (pink, green, cyan); used under EMI. */
+    private static final Identifier SPRITE_EMI = Identifier.fromNamespaceAndPath(NeiAddon.MODID, "textures/wrench_emi.png");
+
+    private static void wrench(GuiGraphicsExtractor g, int x, int y, int size, boolean hover) {
+        int mode = Math.max(0, Math.min(AddonConfig.CHEAT_MODE.get(), 2));
+        boolean emiColours = false;
+        Pose pose = Pose.of(g);
+        pose.pushMatrix();
+        pose.translate(x + (size - 16) / 2, y + (size - 16) / 2);
+        pose.scale(0.5f, 0.5f);
+        if (emiColours) g.blit(RenderPipelines.GUI_TEXTURED, SPRITE_EMI, 0, 0, 0f, 0f, 32, 32, 32, 32);
+        else g.blit(RenderPipelines.GUI_TEXTURED, SPRITES, 0, 0, (float) (64 + 32 * mode), 72f, 32, 32, 512, 512);
+        pose.popMatrix();
     }
 
     /** The default button click, as every other button plays it. */

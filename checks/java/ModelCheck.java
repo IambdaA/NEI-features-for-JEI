@@ -22,20 +22,10 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * Checks the recipe-tree model against stand-in Minecraft classes:
- * Only the 1.20.1 tree has tools/stubs1201; in this tree run-checks.sh reports ModelCheck as KNOWN.
+ * Checks the recipe-tree model against stand-in Minecraft classes (shared/checks/stubs1201, 1.20.1 shapes). The stand-ins
+ * only fit 1.20.1, so the build runs this check in the 1.20.1 tree only (shared/gradle/checks.gradle).
  *
- * <pre>
- * python3 tools/make_stubs.py /tmp/stubcheck/src
- * cp -R tools/stubs1201/src/. /tmp/stubcheck/src/    # 1.20.1 shapes over the 26.x ones make_stubs.py writes
- * javac -nowarn -d /tmp/stubcheck/out -sourcepath /tmp/stubcheck/src \
- *   common/src/main/java/neiaddon/chain/*.java \
- *   common/src/main/java/neiaddon/{Bookmarks,RecipeData,RecipeShape,RecipeTree,Favorites,TagDefaults}.java \
- *   tools/ModelCheck.java
- * java -cp /tmp/stubcheck/out ModelCheck
- * </pre>
- *
- * <p>The real RecipeLookup and RecipeHearts stay out of the compile: tools/stubs1201 has a small stand-in store for
+ * <p>The real RecipeLookup and RecipeHearts stay out of the compile: shared/checks/stubs1201 has a small stand-in store for
  * RecipeLookup (registered shapes, found by id; one producing recipe per item), and RecipeHearts needs too many game
  * classes to stub here.
  */
@@ -118,8 +108,27 @@ public class ModelCheck {
         return ids;
     }
 
+    static void clearAside(Path dir, String prefix) throws Exception {
+        try (var files = Files.list(dir)) {
+            for (Path f : files.toList()) if (f.getFileName().toString().startsWith(prefix)) Files.delete(f);
+        }
+    }
+
+    static Path aside(Path dir, String prefix) throws Exception {
+        try (var files = Files.list(dir)) {
+            return files.filter(f -> f.getFileName().toString().startsWith(prefix)).findFirst().orElse(null);
+        }
+    }
+
+    static int countAside(Path dir, String prefix) throws Exception {
+        try (var files = Files.list(dir)) {
+            return (int) files.filter(f -> f.getFileName().toString().startsWith(prefix)).count();
+        }
+    }
+
     public static void main(String[] args) throws Exception {
-        Path cfg = Path.of("/tmp/stubcheck/config/neiaddon");
+        // the build sets neif.checkdir to its own folder; the default is the path this check always used
+        Path cfg = Path.of(System.getProperty("neif.checkdir", "/tmp/stubcheck"), "config/neiaddon");
         Files.createDirectories(cfg);
         Files.deleteIfExists(cfg.resolve("bookmarks.txt"));
         Files.deleteIfExists(cfg.resolve("favorites.txt"));
@@ -628,6 +637,55 @@ public class ModelCheck {
         List<String> savedC = Files.readAllLines(cfg.resolve("bookmarks.txt"));
         expect("chanced line saved with c", 1L, savedC.stream().filter(l -> l.endsWith("\tc")).count());
         expect("chanced line keeps its recipe", true, savedC.stream().anyMatch(l -> l.contains("\tt|new\t") && l.endsWith("\tc")));
+
+        // ---- one bad line (a group that is not a number, a byte that is not UTF-8) used to stop the load, and the next
+        // save wrote back only what had loaded; now the bad lines are skipped and the file as it was is kept aside
+        System.out.println("--- damaged bookmark file");
+        Path bm = cfg.resolve("bookmarks.txt");
+        clearAside(cfg, "bookmarks.txt.");
+        java.io.ByteArrayOutputStream raw = new java.io.ByteArrayOutputStream();
+        raw.write("page\nitem\tiron\t2\t0\nitem\tgold\t1\tX\nitem\ttorch".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        raw.write(0xFF);
+        raw.write("\t1\t0\nitem\tstick\t3\t0\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        byte[] damaged = raw.toByteArray();
+        Files.write(bm, damaged);
+        resetBookmarks();
+        Bookmarks.ensureLoaded();
+        List<String> bmIds = new ArrayList<>();
+        for (Bookmarks.Page pg : Bookmarks.pages) {
+            for (Bookmarks.Entry e : pg.entries) bmIds.add(e.itemId());
+            for (Bookmarks.Entry e : pg.ghosts) bmIds.add(e.itemId());
+        }
+        expect("good lines around the bad ones load", List.of("iron", "stick"), bmIds);
+        Bookmarks.save();
+        Path broken = aside(cfg, "bookmarks.txt.broken");
+        expect("damaged file kept aside on the first save", true, broken != null);
+        expect("kept copy is the file as it was", true, broken != null && java.util.Arrays.equals(damaged, Files.readAllBytes(broken)));
+        List<String> savedBm = Files.readAllLines(bm);
+        expect("saved file has the good lines", 2L, savedBm.stream().filter(l -> l.startsWith("item\t")).count());
+        Bookmarks.save();
+        expect("a second save keeps no second copy", 1, countAside(cfg, "bookmarks.txt.broken"));
+        expect("save keeps the previous file as .bak", true, Files.exists(cfg.resolve("bookmarks.txt.bak")));
+        expect("no temp file left", false, Files.exists(cfg.resolve("bookmarks.txt.tmp")));
+
+        System.out.println("--- damaged favorites file");
+        Path fav = cfg.resolve("favorites.txt");
+        clearAside(cfg, "favorites.txt.");
+        raw.reset();
+        raw.write("iron\tt|smelt\nbad".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        raw.write(0xFF);
+        raw.write("\tt|x\ntorch\tt|torch\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        Files.write(fav, raw.toByteArray());
+        Field favLoaded = Favorites.class.getDeclaredField("loaded");
+        favLoaded.setAccessible(true);
+        favLoaded.setBoolean(null, false);
+        Field favMap = Favorites.class.getDeclaredField("byItem");
+        favMap.setAccessible(true);
+        ((java.util.Map<?, ?>) favMap.get(null)).clear();
+        expect("favorite before the bad line", "t|smelt", Favorites.recipeFor("iron"));
+        expect("favorite after the bad line", "t|torch", Favorites.recipeFor("torch"));
+        Favorites.set("stick", "t|stick");
+        expect("damaged favorites kept aside on save", 1, countAside(cfg, "favorites.txt.broken"));
 
         if (failures > 0) {
             System.out.println(failures + " FAILURE(S)");

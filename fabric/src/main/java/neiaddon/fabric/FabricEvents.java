@@ -9,8 +9,8 @@ import neiaddon.event.ClientChatReceivedEvent;
 import neiaddon.event.ClientTickEvent;
 import neiaddon.event.EventPriority;
 import neiaddon.event.ItemTooltipEvent;
-import neiaddon.event.RenderFrameEvent;
 import neiaddon.event.RenderTooltipEvent;
+import neiaddon.event.RenderFrameEvent;
 import neiaddon.event.ScreenEvent;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.item.v1.ItemTooltipCallback;
@@ -22,6 +22,7 @@ import net.fabricmc.fabric.api.event.Event;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.resources.Identifier;
+import neiaddon.Keys;
 
 /**
  * Hooks Fabric's events to the addon's own bus. Fabric's input events belong to one screen, so they are registered when
@@ -124,7 +125,7 @@ final class FabricEvents {
             if (!Bus.hasHandlers(ScreenEvent.MouseButtonPressed.Pre.class, p)) continue;
             click.register(PHASE[p.ordinal()], (s, event) -> {
                 if (!live(s, token)) return true;
-                ScreenEvent.MouseButtonPressed.Pre mine = new ScreenEvent.MouseButtonPressed.Pre(s, event.x(), event.y(), event.button());
+                ScreenEvent.MouseButtonPressed.Pre mine = new ScreenEvent.MouseButtonPressed.Pre(s, event.x(), event.y(), Keys.legacyButton(event.button()));
                 Bus.post(mine, p);
                 return !mine.isCanceled();
             });
@@ -136,7 +137,7 @@ final class FabricEvents {
             if (!Bus.hasHandlers(ScreenEvent.MouseButtonReleased.Pre.class, p)) continue;
             release.register(PHASE[p.ordinal()], (s, event) -> {
                 if (!live(s, token)) return true;
-                ScreenEvent.MouseButtonReleased.Pre mine = new ScreenEvent.MouseButtonReleased.Pre(s, event.x(), event.y(), event.button());
+                ScreenEvent.MouseButtonReleased.Pre mine = new ScreenEvent.MouseButtonReleased.Pre(s, event.x(), event.y(), Keys.legacyButton(event.button()));
                 Bus.post(mine, p);
                 return !mine.isCanceled();
             });
@@ -148,7 +149,7 @@ final class FabricEvents {
             if (!Bus.hasHandlers(ScreenEvent.MouseDragged.Pre.class, p)) continue;
             drag.register(PHASE[p.ordinal()], (s, event, dragX, dragY) -> {
                 if (!live(s, token)) return true;
-                ScreenEvent.MouseDragged.Pre mine = new ScreenEvent.MouseDragged.Pre(s, event.x(), event.y(), event.button(), dragX, dragY);
+                ScreenEvent.MouseDragged.Pre mine = new ScreenEvent.MouseDragged.Pre(s, event.x(), event.y(), Keys.legacyButton(event.button()), dragX, dragY);
                 Bus.post(mine, p);
                 return !mine.isCanceled();
             });
