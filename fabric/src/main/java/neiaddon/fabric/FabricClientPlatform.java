@@ -5,6 +5,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.world.inventory.Slot;
+import net.minecraft.client.gui.components.inventory.SlotWidget;
 
 /** Fabric's answers to the shared client code's questions (the fields are opened up by neiaddon.accesswidener). */
 final class FabricClientPlatform implements ClientPlatform {
@@ -26,7 +27,8 @@ final class FabricClientPlatform implements ClientPlatform {
 
     @Override
     public Slot hoveredSlot(AbstractContainerScreen<?> screen) {
-        return screen.hoveredSlot;
+        SlotWidget widget = ((neiaddon.fabric.mixin.HoveredSlotInvoker) screen).neiaddon$hoveredSlot();
+        return widget == null ? null : widget.slot();
     }
 
     @Override

@@ -12,8 +12,8 @@ public final class AddonConfig {
         .define("hudEnabled", false);
 
     public static final ConfigSpec.IntValue HUD_X = B
-        .comment("Horizontal position of the highlight tip, 0 (left) to 10000 (right). NEI default 5000.")
-        .defineInRange("hudX", 5000, 0, 10000);
+        .comment("Horizontal position of the highlight tip, 0 (left) to 10000 (right). NEI uses 5000; the default sits on the left so it stays clear of Jade.")
+        .defineInRange("hudX", 0, 0, 10000);
 
     public static final ConfigSpec.IntValue HUD_Y = B
         .comment("Vertical position of the highlight tip, 0 (top) to 10000 (bottom). NEI default 100.")
@@ -133,6 +133,7 @@ public final class AddonConfig {
         .comment("On joining a world, a chat message asks to report issues with this release on GitHub.")
         .define("releaseNote", true);
 
+
     public static final ConfigSpec.BooleanValue WARN_JEI_PLUS_PLUS = B
         .comment("On joining a world, say in chat that JEI++ (when installed) clashes with this addon.")
         .define("warnJeiPlusPlus", true);
@@ -195,6 +196,15 @@ public final class AddonConfig {
     public static final ConfigSpec.BooleanValue RECIPE_SEARCH = B
         .comment("Show a search field under JEI's recipe screen that filters the recipes shown (NEI recipe search syntax).")
         .define("recipeSearch", true);
+
+    // NEI: the recipe sort buttons (favorites first, craftable first)
+    public static final ConfigSpec.BooleanValue RECIPE_SORT_FAVORITES = B
+        .comment("Show the favorite recipes first in JEI's recipe screen (NEI recipe sort button).")
+        .define("recipeSortFavorites", true);
+
+    public static final ConfigSpec.BooleanValue RECIPE_SORT_CRAFTABLE = B
+        .comment("Show the recipes you can fill in now first in JEI's recipe screen, then the ones missing the fewest ingredients (NEI recipe sort button).")
+        .define("recipeSortCraftable", true);
 
     // NEI: inventory.itemzoom.*
     public static final ConfigSpec.BooleanValue ZOOM_ENABLED = B
@@ -267,6 +277,15 @@ public final class AddonConfig {
         .define("bookmarkRecipeWithCount", true);
 
     static final ConfigSpec SPEC = B.build();
+
+    /** All the client settings by name, for the settings code. */
+    public static java.util.List<neiaddon.config.SettingsCode.Setting> settings() {
+        return SPEC.settings();
+    }
+
+    public static void saveAll() {
+        SPEC.save();
+    }
 
     private AddonConfig() {}
 }

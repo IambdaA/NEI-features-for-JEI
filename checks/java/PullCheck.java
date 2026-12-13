@@ -11,10 +11,7 @@ import neiaddon.chain.ChainPull;
 /**
  * What pulling items takes out of a chest, without Minecraft.
  *
- * <pre>
- * javac -d /tmp/pcheck common/src/main/java/neiaddon/chain/*.java tools/PullCheck.java
- * java -cp /tmp/pcheck PullCheck
- * </pre>
+ * Run by the build in every tree (shared/gradle/checks.gradle; on its own: ./gradlew neiChecks).
  */
 public class PullCheck {
 

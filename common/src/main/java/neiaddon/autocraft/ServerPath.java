@@ -14,6 +14,7 @@ import neiaddon.Craft;
 import neiaddon.CraftServer;
 import neiaddon.CraftSlots;
 import neiaddon.FluidStacks;
+import neiaddon.Lang;
 import neiaddon.NeiAddon;
 import neiaddon.RecipeData;
 import neiaddon.RecipeLookup;
@@ -46,20 +47,23 @@ public final class ServerPath {
     static final long CHAIN_MAX_CRAFTS = 16384;
 
     /** The chat line for a run at Tom's Simple Storage terminal that the server could not craft (see clicksAfterServer). */
-    static final String TOMS_CHAT = "§6[NEI Features] §eAutocrafting stopped: the server couldn't craft this recipe at the "
-        + "Tom's Simple Storage terminal (special recipes and an older NEI Features on the server can't; see the log).";
+    static net.minecraft.network.chat.Component tomsChat() {
+        return chat(Lang.get("neiaddon.autocraft.toms_server_failed"));
+    }
 
     /**
      * The chat line for a run that cannot go on by clicks because a crafting upgrade refills its grid from the
      * storage and its refill cannot be turned off (the setter is missing, or it never reads off). The start's refusal
      * and the fallbacks use it, so it names no particular cause.
      */
-    static final String REFILL_CHAT = "§6[NEI Features] §eAutocrafting can't go on by clicks while the crafting "
-        + "upgrade refills its grid from the storage. Turn off the upgrade's refill option to craft.";
+    static net.minecraft.network.chat.Component refillChat() {
+        return chat(Lang.get("neiaddon.autocraft.refill_blocks"));
+    }
 
     /** The chat line when a run ends with the crafting upgrade's refill still off and the menu gone (see Runner.restoreRefill). */
-    static final String REFILL_LEFT_CHAT = "§6[NEI Features] §eSophisticated: grid refill was left off, turn it back on in "
-        + "the crafting upgrade.";
+    static net.minecraft.network.chat.Component refillLeftChat() {
+        return chat(Lang.get("neiaddon.autocraft.refill_left_off"));
+    }
 
     private static boolean chainWarned;
 
@@ -373,20 +377,20 @@ public final class ServerPath {
                 } else {
                     tool = reason == Craft.Reason.RESULT_CHANGED && recipeHasTool(current);
                 }
-                String name = missing == null ? "ingredient"
+                String name = missing == null ? Lang.get("neiaddon.autocraft.ingredient")
                     : FluidStacks.name(FluidStacks.stackOf(missing.toString())).getString();
-                String why = reason == Craft.Reason.RESULT_CHANGED ? "the result changed" : "no " + name;
+                String why = reason == Craft.Reason.RESULT_CHANGED ? Lang.get("neiaddon.autocraft.why.result_changed")
+                    : Lang.get("neiaddon.autocraft.why.no_item", name);
                 if (!deferVisit(current, why)) {
                     // the same chat line the click path gives when a worn-out tool ends a recipe
                     if (tool && givenUp.add(current) && mc.player != null) mc.player.sendSystemMessage(
-                        net.minecraft.network.chat.Component.literal("§6[NEI Features] §eAutocrafting gave up on "
-                            + recipeName(current) + " for now; the rest of the chain goes on."));
+                        chat(Lang.get("neiaddon.autocraft.gave_up", recipeName(current))));
                     abandonVisit(current, why);
                 }
                 phase = Phase.NEXT;
             }
-            case INVENTORY_FULL -> fail("the inventory has no room left for the result of " + recipeName(current)
-                + (ae2 ? ", and the AE2 network didn't take it either" : ""));
+            case INVENTORY_FULL -> fail(Lang.get(ae2 ? "neiaddon.autocraft.why.no_room_result_ae2" : "neiaddon.autocraft.why.no_room_result",
+                recipeName(current)));
             default -> {
                 NeiAddon.LOGGER.info(
                     "Autocrafting: the server could not craft {} ({}), clicking from now on", current, reason);
@@ -400,7 +404,7 @@ public final class ServerPath {
      * grid from the storage, so its refill is turned off first, then the run waits for it to read off (REFILL_WAIT),
      * then the screen is synced (SYNC, which sends a click, so it must come after the wait), then the fills go on. The
      * click path fills from this side's view, which is why the sync comes before the next fill. Only when the refill
-     * cannot be turned off does the run end after a sync, with REFILL_CHAT (the cleanup puts the grid back).
+     * cannot be turned off does the run end after a sync, with refillChat() (the cleanup puts the grid back).
      */
     static void clicksAfterServer(Minecraft mc) {
         serverCraft = false;
@@ -410,7 +414,7 @@ public final class ServerPath {
             // Tom's terminal refills its grid from its storage after every craft, so clicks can't count the crafts
             NeiAddon.LOGGER.info("Autocrafting: the server could not craft at the Tom's Simple Storage terminal, stopping");
             if (mc.player != null) {
-                mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(TOMS_CHAT));
+                mc.player.sendSystemMessage(tomsChat());
             }
             cleaned.clear();
             resumeAfterSync = Phase.CLEANUP;
@@ -423,7 +427,7 @@ public final class ServerPath {
             }
             NeiAddon.LOGGER.info("Autocrafting: clicks cannot count the crafts of a refilling upgrade, stopping");
             if (mc.player != null) {
-                mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(REFILL_CHAT));
+                mc.player.sendSystemMessage(refillChat());
             }
             cleaned.clear();
             resumeAfterSync = Phase.CLEANUP;
@@ -616,7 +620,7 @@ public final class ServerPath {
                     walker.setHost(liveHost);
                     current = piece.recipe();
                     dropChain();
-                    fail("the server's answer did not match the plan");
+                    fail(Lang.get("neiaddon.autocraft.why.answer_mismatch"));
                     return;
                 }
                 // the server never crafts more than it was asked; a larger count is credited as the piece's size

@@ -31,7 +31,6 @@ import net.minecraft.world.item.ItemStack;
 import neiaddon.event.EventPriority;
 import neiaddon.event.SubscribeEvent;
 import neiaddon.event.ScreenEvent;
-import org.joml.Matrix3x2fStack;
 
 /**
  * NEI's craftables panel (ItemCraftablesPanel): a strip on the right, just above the quantity field, listing what the
@@ -139,9 +138,11 @@ public final class CraftablesPanel {
         }
         long now = System.currentTimeMillis();
         if (job == null) {
+            // the inventory signature is only read once a scan may start (it was every frame)
+            if (now - lastStart < MIN_INTERVAL_MS) return;
             int sig = signature(menu);
             boolean changed = sig != lastSignature;
-            if (now - lastStart >= MIN_INTERVAL_MS && (changed || now - lastStart >= REFRESH_MS)) {
+            if (changed || now - lastStart >= REFRESH_MS) {
                 lastStart = now;
                 lastSignature = sig;
                 job = start(rt, menu, mc.player);
@@ -275,6 +276,17 @@ public final class CraftablesPanel {
         return r == null ? List.of() : List.of(r);
     }
 
+    /** The middle of the first cell on the open screen, or -1 (for the in-game tests: Rect2i's getters are obfuscated in 1.20.1). */
+    static int firstCellX() {
+        Rect2i r = rect(McCompat.screen());
+        return r == null ? -1 : r.getX() + PAD + CELL / 2;
+    }
+
+    static int firstCellY() {
+        Rect2i r = rect(McCompat.screen());
+        return r == null ? -1 : r.getY() + PAD + CELL / 2;
+    }
+
     private static int indexAt(Screen s, double mx, double my) {
         Rect2i r = rect(s);
         if (r == null || mx < r.getX() + PAD || my < r.getY() + PAD || mx >= r.getX() + PAD + cols(s) * CELL
@@ -285,16 +297,27 @@ public final class CraftablesPanel {
         return index < results.size() ? index : -1;
     }
 
+    /** A key acts where the mouse is now, not where the last frame drew it (a frame can show a stale position). */
+    private static void syncHover(Screen s) {
+        var w = Minecraft.getInstance().getWindow();
+        if (w.getScreenWidth() <= 0 || w.getScreenHeight() <= 0) return;
+        var mh = Minecraft.getInstance().mouseHandler;
+        hoverIndex = indexAt(s, mh.getScaledXPos(w), mh.getScaledYPos(w));
+    }
+
     /** The item of the cell under the mouse, for the hotkeys. */
     public static ItemStack hoveredStack() {
         Screen s = McCompat.screen();
         if (s == null || rect(s) == null) return ItemStack.EMPTY;
+        syncHover(s);
         int index = hoverIndex;
         return index >= 0 && index < results.size() ? results.get(index).out.copyWithCount(1) : ItemStack.EMPTY;
     }
 
     /** Shift + craft key over a cell: autocrafts one run of the cell's recipe. */
     public static boolean autocraft(ItemStack stack, boolean ignoreInventory) {
+        Screen current = McCompat.screen();
+        if (current != null && rect(current) != null) syncHover(current);
         if (hoverIndex < 0 || hoverIndex >= results.size()) return false;
         Cached c = results.get(hoverIndex);
         if (!c.outId.equals(RecipeData.idOf(stack))) return false;
@@ -318,8 +341,8 @@ public final class CraftablesPanel {
         scroll = Math.max(0, Math.min(scroll, pages));
         hoverIndex = indexAt(s, event.getMouseX(), event.getMouseY());
         GuiGraphicsExtractor g = event.getGuiGraphics();
-        g.nextStratum();
-        Matrix3x2fStack pose = g.pose();
+        Pose.front(g);
+        Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.identity();
         try {
@@ -365,8 +388,8 @@ public final class CraftablesPanel {
             HotkeyTips.building = false;
         }
         List<Component> tip = new ArrayList<>(body);
-        if (tip.isEmpty()) tip.add(c.out.getHoverName());
-        tip.add(Component.literal(c.favorite() ? "§7Favorite recipe" : "§7Can be crafted now"));
+        if (tip.isEmpty()) tip.add(FluidStacks.name(c.out));
+        tip.add(Component.literal("§7" + Lang.get(c.favorite() ? "neiaddon.craftables.favorite" : "neiaddon.craftables.can_craft")));
         HotkeyTips.addModName(tip, c.out);
         List<FormattedCharSequence> lines = new ArrayList<>();
         for (Component line : tip) lines.addAll(font.split(line, 260));

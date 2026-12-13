@@ -22,6 +22,8 @@ public final class Favorites {
 
     private static final Map<String, String> byItem = new LinkedHashMap<>();
     private static boolean loaded;
+    /** The file had lines that did not read: copy it aside before the first save writes over it. */
+    private static boolean keepAside;
 
     private Favorites() {}
 
@@ -37,12 +39,17 @@ public final class Favorites {
         try {
             Path file = file();
             if (!Files.exists(file)) return;
-            for (String line : Files.readAllLines(file)) {
+            for (String line : SafeFiles.readLines(file)) {
+                if (SafeFiles.damaged(line)) {
+                    keepAside = true;
+                    continue;
+                }
                 String[] p = line.split("\t");
                 if (p.length >= 2 && !p[0].isEmpty() && !p[1].isEmpty() && !line.startsWith("#")) byItem.put(p[0], p[1]);
             }
         } catch (IOException | RuntimeException e) {
             NeiAddon.LOGGER.warn("Could not read favorites", e);
+            keepAside = true;
         }
     }
 
@@ -117,11 +124,17 @@ public final class Favorites {
     private static void save() {
         List<String> lines = new ArrayList<>();
         byItem.forEach((item, recipe) -> lines.add(item + "\t" + recipe.replace('\t', ' ')));
+        Path file = file();
+        if (keepAside) {
+            if (!SafeFiles.keepAside(file)) {
+                NeiAddon.LOGGER.warn("Favorites not saved: {} did not read cleanly and could not be copied aside", file);
+                return;
+            }
+            keepAside = false;
+        }
         try {
-            Path file = file();
-            Files.createDirectories(file.getParent());
-            Files.write(file, lines);
-        } catch (IOException e) {
+            SafeFiles.writeLines(file, lines);
+        } catch (IOException | RuntimeException e) {
             NeiAddon.LOGGER.warn("Could not save favorites", e);
         }
     }

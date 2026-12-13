@@ -10,10 +10,7 @@ import neiaddon.chain.GridMath;
  * ToolCells.toolCell / fillOffset / fitsPlacement / craftingIndex, Counting.gridSets / craftsDoneExact), not taken
  * from GridMath.
  *
- * <pre>
- * javac -d /tmp/alcheck common/src/main/java/neiaddon/chain/*.java tools/AutoCraftLogicCheck.java
- * java -cp /tmp/alcheck AutoCraftLogicCheck
- * </pre>
+ * Run by the build in every tree (shared/gradle/checks.gradle; on its own: ./gradlew neiChecks).
  */
 public class AutoCraftLogicCheck {
 

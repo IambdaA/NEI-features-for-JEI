@@ -6,7 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
@@ -14,7 +14,6 @@ import net.minecraft.world.entity.player.Player;
 import neiaddon.event.EventPriority;
 import neiaddon.event.ScreenEvent;
 import neiaddon.event.SubscribeEvent;
-import org.joml.Matrix3x2fStack;
 
 /**
  * NEI's utility buttons: a row of icon buttons above the bookmark panel (time of day, rain, heal, game mode). They show in
@@ -144,15 +143,22 @@ final class UtilityBar {
         }
     }
 
+    /** A game mode's name as a player reads it ({@code mode} is the command's word). */
+    private static String modeName(String mode) {
+        String k = "neiaddon.utilitybar.mode_" + mode;
+        return Lang.get(k);
+    }
+
     private static List<String> tip(Kind kind) {
         return switch (kind) {
-            case RAIN -> List.of(raining() ? "Turn rain off" : "Turn rain on");
-            case GAMEMODE -> List.of("Current game mode: " + current(), "§7Click: set game mode to " + next());
-            case DAWN -> List.of("Set time to dawn");
-            case NOON -> List.of("Set time to noon");
-            case DUSK -> List.of("Set time to dusk");
-            case MIDNIGHT -> List.of("Set time to midnight");
-            case HEAL -> List.of("Heal the player");
+            case RAIN -> List.of(Lang.get(raining() ? "neiaddon.utilitybar.rain_off" : "neiaddon.utilitybar.rain_on"));
+            case GAMEMODE -> List.of(Lang.get("neiaddon.utilitybar.gamemode_current", modeName(current())),
+                "§7" + Lang.get("neiaddon.utilitybar.gamemode_next", modeName(next())));
+            case DAWN -> List.of(Lang.get("neiaddon.utilitybar.time_dawn"));
+            case NOON -> List.of(Lang.get("neiaddon.utilitybar.time_noon"));
+            case DUSK -> List.of(Lang.get("neiaddon.utilitybar.time_dusk"));
+            case MIDNIGHT -> List.of(Lang.get("neiaddon.utilitybar.time_midnight"));
+            case HEAL -> List.of(Lang.get("neiaddon.utilitybar.heal"));
         };
     }
 
@@ -181,8 +187,8 @@ final class UtilityBar {
         if (buttons.isEmpty()) return;
         Font font = Minecraft.getInstance().font;
         GuiGraphicsExtractor g = event.getGuiGraphics();
-        g.nextStratum();
-        Matrix3x2fStack pose = g.pose();
+        Pose.front(g);
+        Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.identity();
         try {
@@ -193,7 +199,7 @@ final class UtilityBar {
                 pose.pushMatrix();
                 pose.translate(b.x() + (W - ICON / 2) / 2, b.y() + (H - ICON / 2) / 2);
                 pose.scale(0.5f, 0.5f);
-                g.blit(RenderPipelines.GUI_TEXTURED, SPRITES, 0, 0, (float) icon[0], (float) icon[1], ICON, ICON, SHEET, SHEET);
+                g.blit(GuiPipeline.TEXTURED, SPRITES, 0, 0, (float) icon[0], (float) icon[1], ICON, ICON, SHEET, SHEET);
                 pose.popMatrix();
             }
             if (hover != null) {

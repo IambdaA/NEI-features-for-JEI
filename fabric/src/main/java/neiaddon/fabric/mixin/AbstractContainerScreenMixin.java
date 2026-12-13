@@ -12,8 +12,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(value = AbstractContainerScreen.class, priority = 1500)
 public abstract class AbstractContainerScreenMixin {
 
-    @Inject(method = "extractCarriedItem(Lnet/minecraft/client/gui/GuiGraphicsExtractor;II)V", at = @At("HEAD"))
-    private void neiaddon$foreground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, CallbackInfo ci) {
-        FabricEventsAccess.foreground((AbstractContainerScreen<?>) (Object) this, graphics, mouseX, mouseY, 0F);
+    @Inject(method = "extractCarriedItem(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V", at = @At("HEAD"))
+    private void neiaddon$foreground(GuiGraphicsExtractor graphics, CallbackInfo ci) {
+        FabricEventsAccess.foreground((AbstractContainerScreen<?>) (Object) this, graphics, graphics.mouseX(), graphics.mouseY(), 0F);
     }
 }

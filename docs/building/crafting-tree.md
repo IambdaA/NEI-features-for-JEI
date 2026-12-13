@@ -1,7 +1,7 @@
 ## Crafting tree (T over a crafting-chain group, or T over a recipe heart)
 
 Port of NEI's `GuiCraftingTree`. The pure parts are in `chain/` (`TreeMath`, `TreeGraph`, `TreeLayout`, `TreeCamera`,
-`TreeStats`, `TreeStatsLayout`, `ReadableNumber`, tested by `tools/TreeCheck.java`); the window is `CraftingTreeScreen`
+`TreeStats`, `TreeStatsLayout`, `ReadableNumber`, tested by `checks/java/TreeCheck.java`); the window is `CraftingTreeScreen`
 (with `TreeDraw` for the texture pieces, `TreeState` for the settings and the per-group view, `TreeRecipes` for
 picking a recipe in JEI's recipe screen).
 
@@ -44,8 +44,8 @@ picking a recipe in JEI's recipe screen).
 - A node's pick (middle click chooser or Shift + wheel) changes that node's entry only (`Bookmarks.setOptionForNode` /
   `cycleOptionForNode`, user's call 2026-12-01); the replaced item is noted, and its sub-recipe stays while another node
   still takes it (`staleSubRecipes`' taken-back test). ModelCheck: "node pick, one node only". Tested in game 2026-12-01 on
-  1.20.1 only; not tested in game on 26.2.
-- Middle click on an ingredient or craft slot of the stats panel: `IngredientDirectory.openSelectForItem` lists the options of the tree's slots that take the item (union); a pick goes to `Bookmarks.setOptionForItem` (every slot taking it, one save) and `CraftingTreeScreen.itemPickApplied` rebuilds the tree. Ctrl sets the default per option set. Tested in game 2026-12-01 on 1.20.1 only; not tested in game on 26.2.
+  1.20.1 only; not tested in game on 26.4.
+- Middle click on an ingredient or craft slot of the stats panel: `IngredientDirectory.openSelectForItem` lists the options of the tree's slots that take the item (union); a pick goes to `Bookmarks.setOptionForItem` (every slot taking it, one save) and `CraftingTreeScreen.itemPickApplied` rebuilds the tree. Ctrl sets the default per option set. Tested in game 2026-12-01 on 1.20.1 only; not tested in game on 26.4.
 - Search box: words must be in the item's name or id, `@mod`, `$tag`. NEI's search language is NOT ported.
 - Not ported: fluids. Container items (a bucket left behind, a tool that comes back worn) are in the chain maths and tree: a tool node shows its amount as `~n` in orange, and what is left behind is listed under Remainders in the stats panel. GregTech tool stats are not read.
 - Chanced outputs (1.4.0): a result that drops only with a chance below 100% is its own `chanced` part (`RecipeShape` slot and alt flag, `RecipeData.Part.chanced`;
@@ -54,7 +54,7 @@ picking a recipe in JEI's recipe screen).
 `chance` (not ending `_nc`, not `occultism.jei.miner.chance`) whose first number is below 100.
   Mekanism's sawmill, Immersive Engineering's crusher and arc furnace and Ars Nouveau's crush draw their chance themselves and stay counted. Bookmark files
   mark the result with a `c` column (written last, only when set; older files load as not chanced). The tree's recipe tooltip (Shift) adds
-  `neiaddon.tree.items.chanced` ("Chance, not counted"). Not tested in game on 26.2.
+  `neiaddon.tree.items.chanced` ("Chance, not counted"). Not tested in game on 26.4.
 - Not checked in game: only compiled against stand-in classes and run through the maths checks. Risks: item and texture
   drawing under the pose scale, the heart's JEI button factory, the inventory snapshot read from the open menu, the
   recipe picture in the badge tooltip.

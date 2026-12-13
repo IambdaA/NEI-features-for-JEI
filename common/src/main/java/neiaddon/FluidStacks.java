@@ -125,7 +125,7 @@ public final class FluidStacks {
         if (id == null) return ItemStack.EMPTY;
         try {
             return BuiltInRegistries.FLUID.getOptional(net.minecraft.resources.Identifier.parse(id))
-                .map(fluid -> new ItemStack(fluid.getBucket()))
+                .map(fluid -> new ItemStack(BuiltInRegistries.ITEM.getValueOrThrow(fluid.getBucket())))
                 .filter(bucket -> !bucket.isEmpty() && !bucket.is(Items.BUCKET))
                 .orElse(ItemStack.EMPTY);
         } catch (RuntimeException e) {
@@ -273,6 +273,31 @@ public final class FluidStacks {
      */
     public static List<Component> tooltip(ItemStack stack, long milliBuckets, Item.TooltipContext context, Player player,
         TooltipFlag flag) {
+        // drawn every frame while a bookmark or tree node is hovered, and every mod adds its lines: the lines are kept
+        // for 100 ms for the same stack, amount and held keys (Shift, Ctrl and Alt can change what mods show)
+        long now = System.nanoTime();
+        int keys = (flag.isAdvanced() ? 1 : 0) | (McCompat.shift() ? 2 : 0) | (McCompat.ctrl() ? 4 : 0) | (McCompat.alt() ? 8 : 0);
+        if (tipLines != null && now - tipAt < 100_000_000L && tipAmount == milliBuckets && tipKeys == keys
+            && (tipStack == stack || ItemStack.matches(tipStack, stack))) return tipLines;
+        List<Component> lines = tooltipNow(stack, milliBuckets, context, player, flag);
+        tipBuilt++;
+        tipStack = stack;
+        tipAmount = milliBuckets;
+        tipKeys = keys;
+        tipAt = now;
+        tipLines = java.util.Collections.unmodifiableList(new java.util.ArrayList<>(lines));
+        return tipLines;
+    }
+
+    private static ItemStack tipStack;
+    /** How many times the lines were built (the test driver reads it to see the reuse work). */
+    static int tipBuilt;
+    private static long tipAmount, tipAt;
+    private static int tipKeys;
+    private static List<Component> tipLines;
+
+    private static List<Component> tooltipNow(ItemStack stack, long milliBuckets, Item.TooltipContext context, Player player,
+        TooltipFlag flag) {
         String id = fluidIdOf(stack);
         if (id != null && Calculator.available()) {
             try {
@@ -302,8 +327,7 @@ public final class FluidStacks {
     private static <T> List<Component> fluidTooltip(IPlatformFluidHelper<T> helper, IIngredientManager manager,
         Holder<Fluid> fluid, long milliBuckets, TooltipFlag flag) {
         long units = Math.max(1, helper.bucketVolume() / 1000) * milliBuckets;
-        return manager.getIngredientRenderer(helper.getFluidIngredientType())
-            .getTooltip(helper.create(fluid, units), flag);
+        return JeiIngredients.rendererTooltip(manager.getIngredientRenderer(helper.getFluidIngredientType()), helper.create(fluid, units), flag);
     }
 
     private static Holder<Fluid> fluidHolder(String id) {

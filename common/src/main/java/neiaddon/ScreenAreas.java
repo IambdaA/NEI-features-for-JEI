@@ -63,7 +63,7 @@ public final class ScreenAreas {
                 String name = w.getClass()
                     .getName();
                 if (name.startsWith("neiaddon.") || name.startsWith("mezz.jei.")) continue;
-                if (!w.visible || w.getWidth() <= 0 || w.getHeight() <= 0) continue;
+                if (!w.isVisible() || w.getWidth() <= 0 || w.getHeight() <= 0) continue;
                 // a widget that spans most of the screen is a background, not a button to keep clear of
                 if (w.getWidth() > sw / 2 || w.getHeight() > sh * 3 / 4) continue;
                 out.add(new Rect2i(w.getX(), w.getY(), w.getWidth(), w.getHeight()));

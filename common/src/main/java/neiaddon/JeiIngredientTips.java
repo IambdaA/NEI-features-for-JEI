@@ -121,8 +121,9 @@ final class JeiIngredientTips {
         }
 
         @Override
-        public List<Component> getTooltip(V ingredient, TooltipFlag flag) {
-            List<Component> tip = inner.getTooltip(ingredient, flag);
+        public List<Component> getTooltip(V ingredient, net.minecraft.world.item.Item.TooltipContext context,
+            net.minecraft.world.entity.player.Player player, TooltipFlag flag) {
+            List<Component> tip = inner.getTooltip(ingredient, context, player, flag);
             try {
                 List<String> lines = lines(ingredient);
                 if (lines.isEmpty()) return tip;
@@ -137,8 +138,9 @@ final class JeiIngredientTips {
         }
 
         @Override
-        public void getTooltip(ITooltipBuilder builder, V ingredient, TooltipFlag flag) {
-            inner.getTooltip(builder, ingredient, flag);
+        public void getTooltip(ITooltipBuilder builder, V ingredient, net.minecraft.world.item.Item.TooltipContext context,
+            net.minecraft.world.entity.player.Player player, TooltipFlag flag) {
+            inner.getTooltip(builder, ingredient, context, player, flag);
             try {
                 for (String line : lines(ingredient)) builder.add(Component.literal(line));
             } catch (RuntimeException | LinkageError e) {

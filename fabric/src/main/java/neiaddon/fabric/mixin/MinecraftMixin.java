@@ -15,7 +15,7 @@ public abstract class MinecraftMixin {
         method = "renderFrame(Z)V", // 26.x: runTick calls renderFrame, which calls GameRenderer.render
         at = @At(
             value = "INVOKE",
-            target = "Lnet/minecraft/client/renderer/GameRenderer;render(Lnet/minecraft/client/DeltaTracker;Z)V",
+            target = "Lnet/minecraft/client/renderer/GameRenderer;render()V",
             shift = At.Shift.AFTER))
     private void neiaddon$frameDone(boolean advanceGameTime, CallbackInfo ci) {
         FabricEventsAccess.frameDone();

@@ -4,7 +4,7 @@ import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
@@ -56,7 +56,7 @@ final class TreeDraw {
     /** A rectangle of the texture drawn 1:1. */
     static void part(GuiGraphicsExtractor g, int u, int v, int w, int h, int x, int y) {
         if (w <= 0 || h <= 0) return;
-        g.blit(RenderPipelines.GUI_TEXTURED, TEXTURE, x, y, (float) u, (float) v, w, h, 256, 256);
+        g.blit(GuiPipeline.TEXTURED, TEXTURE, x, y, (float) u, (float) v, w, h, 256, 256);
     }
 
     /** NEI's {@code DrawableResource.draw(x, y, w, h)} with slices: corners as they are, edges and middle tiled. */
@@ -122,7 +122,7 @@ final class TreeDraw {
         float width = font.width(text) * scale;
         float x = align == Align.BOTTOM_RIGHT ? rx + rw - width : rx;
         float y = align == Align.TOP_LEFT ? ry : ry + rh - 9 * scale;
-        Matrix3x2fStack pose = g.pose();
+        Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.translate((float) Math.ceil(x), (float) Math.ceil(y));
         pose.scale(scale, scale);

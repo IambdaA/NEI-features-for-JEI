@@ -1,5 +1,6 @@
 package neiaddon.fabric.mixin;
 
+import neiaddon.McCompat;
 import neiaddon.fabric.FabricEventsAccess;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
@@ -16,26 +17,26 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(value = Screen.class, priority = 1500)
 public abstract class ScreenMixin {
 
-    @Inject(method = "extractRenderStateWithTooltipAndSubtitles(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V", at = @At("HEAD"))
-    private void neiaddon$pre(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a, CallbackInfo ci) {
-        FabricEventsAccess.pre((Screen) (Object) this, graphics, mouseX, mouseY, a);
+    @Inject(method = "extractRenderStateWithTooltipAndSubtitles(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V", at = @At("HEAD"))
+    private void neiaddon$pre(GuiGraphicsExtractor graphics, CallbackInfo ci) {
+        FabricEventsAccess.pre((Screen) (Object) this, graphics, graphics.mouseX(), graphics.mouseY(), McCompat.partialTick());
     }
 
     @Inject(
-        method = "extractRenderStateWithTooltipAndSubtitles(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V",
+        method = "extractRenderStateWithTooltipAndSubtitles(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V",
         at = @At(
             value = "INVOKE",
-            target = "Lnet/minecraft/client/gui/screens/Screen;extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V",
+            target = "Lnet/minecraft/client/gui/screens/Screen;extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V",
             ordinal = 0,
             shift = At.Shift.AFTER))
-    private void neiaddon$foreground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a, CallbackInfo ci) {
+    private void neiaddon$foreground(GuiGraphicsExtractor graphics, CallbackInfo ci) {
         Screen screen = (Screen) (Object) this;
         if (screen instanceof AbstractContainerScreen<?>) return;
-        FabricEventsAccess.foreground(screen, graphics, mouseX, mouseY, a);
+        FabricEventsAccess.foreground(screen, graphics, graphics.mouseX(), graphics.mouseY(), McCompat.partialTick());
     }
 
-    @Inject(method = "extractRenderStateWithTooltipAndSubtitles(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V", at = @At("TAIL"))
-    private void neiaddon$post(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a, CallbackInfo ci) {
-        FabricEventsAccess.post((Screen) (Object) this, graphics, mouseX, mouseY, a);
+    @Inject(method = "extractRenderStateWithTooltipAndSubtitles(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V", at = @At("TAIL"))
+    private void neiaddon$post(GuiGraphicsExtractor graphics, CallbackInfo ci) {
+        FabricEventsAccess.post((Screen) (Object) this, graphics, graphics.mouseX(), graphics.mouseY(), McCompat.partialTick());
     }
 }

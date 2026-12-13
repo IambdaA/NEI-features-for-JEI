@@ -260,6 +260,29 @@ public final class RecipeShape {
         return null;
     }
 
+    /** A shape with one slot per non-empty list of alternatives, in order (for recipes read from EMI). */
+    public static RecipeShape of(String id, List<List<Alt>> inputs, List<List<Alt>> outputs) {
+        RecipeShape shape = new RecipeShape(id);
+        for (List<Alt> alts : inputs) {
+            if (!alts.isEmpty()) shape.inputs.add(new Slot(new ArrayList<>(alts)));
+        }
+        for (List<Alt> alts : outputs) {
+            if (!alts.isEmpty()) shape.outputs.add(new Slot(new ArrayList<>(alts)));
+        }
+        return shape;
+    }
+
+    /** The alternative for an item stack and its amount (items that stand for a fluid keep the amount in their data). */
+    public static Alt altOf(ItemStack stack, long amount) {
+        String id = RecipeData.idOf(stack);
+        long count = Math.max(1, amount);
+        // items that stand for a fluid (NTM - Continuum) keep the amount in their data; the tooltip says it in mB
+        long milli = StackIds.milliAmount(stack, id);
+        if (milli > 0) count = milli;
+        return new Alt(stack.copyWithCount(1), (int) Math.min(Integer.MAX_VALUE, count));
+    }
+
+
     /** Every item and fluid the slot accepts, each once. */
     public static List<Alt> altsOf(IRecipeSlotView slot) {
         List<Alt> alts = new ArrayList<>();
@@ -376,6 +399,26 @@ public final class RecipeShape {
         return type + "#" + hash(slots);
     }
 
+    /** The same id {@link #idOf(IRecipeCategory, Object, IRecipeSlotsView)} gives, for a recipe built from its alternatives. */
+    public static String idFor(String type, String identifier, List<List<Alt>> inputs, List<List<Alt>> outputs) {
+        if (identifier != null) return type + "|" + identifier;
+        StringBuilder sb = new StringBuilder();
+        for (List<Alt> slot : inputs) appendAlts(sb, "INPUT:", slot);
+        for (List<Alt> slot : outputs) appendAlts(sb, "OUTPUT:", slot);
+        return type + "#" + digest(sb.toString());
+    }
+
+    private static void appendAlts(StringBuilder sb, String role, List<Alt> alts) {
+        sb.append(role);
+        for (Alt alt : alts) {
+            sb.append(alt.id())
+                .append('x')
+                .append(alt.count())
+                .append(',');
+        }
+        sb.append(';');
+    }
+
     /**
      * What identifies a non-item ingredient in a recipe id: its registry id (and the amount of a fluid). Recipes whose
      * slots hold only fluids must differ by which fluids and how much, or they would all get the same id.
@@ -424,17 +467,19 @@ public final class RecipeShape {
             }
             sb.append(';');
         }
+        return digest(sb.toString());
+    }
+
+    /** The first 8 bytes of the SHA-1 of the text, in hex (the text's hash if SHA-1 is missing). */
+    private static String digest(String text) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-1")
-                .digest(
-                    sb.toString()
-                        .getBytes(StandardCharsets.UTF_8));
+                .digest(text.getBytes(StandardCharsets.UTF_8));
             StringBuilder hex = new StringBuilder();
             for (int i = 0; i < 8; i++) hex.append(String.format("%02x", digest[i]));
             return hex.toString();
         } catch (NoSuchAlgorithmException e) {
-            return Integer.toHexString(sb.toString()
-                .hashCode());
+            return Integer.toHexString(text.hashCode());
         }
     }
 }

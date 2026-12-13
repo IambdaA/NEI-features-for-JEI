@@ -28,6 +28,8 @@ public final class ConfigSpec {
     private final List<ConfigValue<?>> values;
     private final String fileName;
     private boolean loaded;
+    /** Set once the first read has finished (written last, so a reader that sees it also sees the values). */
+    private volatile boolean ready;
     /** The file's last-modified time (ms) at the last read, {@code Long.MIN_VALUE} when unknown. */
     private long stamp = Long.MIN_VALUE;
     /** {@link System#nanoTime} of the last check of the file. */
@@ -73,7 +75,7 @@ public final class ConfigSpec {
         }
     }
 
-    public abstract static class ConfigValue<T> {
+    public abstract static class ConfigValue<T> implements SettingsCode.Setting {
 
         final String key;
         final String comment;
@@ -108,6 +110,26 @@ public final class ConfigSpec {
 
         public void save() {
             spec.save();
+        }
+
+        @Override
+        public String key() {
+            return key;
+        }
+
+        @Override
+        public String text() {
+            return String.valueOf(get());
+        }
+
+        @Override
+        public boolean accept(String text) {
+            try {
+                set(parse(text));
+                return true;
+            } catch (RuntimeException e) {
+                return false;
+            }
         }
     }
 
@@ -157,21 +179,39 @@ public final class ConfigSpec {
         }
     }
 
+    /** Every setting of this file, in file order, for {@link SettingsCode}. */
+    public List<SettingsCode.Setting> settings() {
+        return new ArrayList<>(values);
+    }
+
     private Path file() {
         return Platform.get().configDir().resolve(fileName);
     }
 
-    synchronized void ensureLoaded() {
+    /** Every setting read goes through here (hundreds a frame): after the first read it is one volatile read, no lock. */
+    void ensureLoaded() {
+        if (!ready) load();
+    }
+
+    private synchronized void load() {
         if (loaded) return;
         loaded = true;
-        lastCheck = System.nanoTime();
-        Path file = file();
-        if (!Files.isRegularFile(file)) {
-            save();
-            stamp = lastModified(file);
-            return;
+        try {
+            lastCheck = System.nanoTime();
+            Path file = file();
+            if (!Files.isRegularFile(file)) {
+                save();
+                stamp = lastModified(file);
+                return;
+            }
+            // a file from an older version gets the new settings written in, with their comments
+            if (readFile(file)) {
+                save();
+                stamp = lastModified(file);
+            }
+        } finally {
+            ready = true;
         }
-        readFile(file);
     }
 
     /**
@@ -197,8 +237,11 @@ public final class ConfigSpec {
         }
     }
 
-    /** Reads the file into the values. A value that doesn't parse keeps its current value. */
-    private void readFile(Path file) {
+    /**
+     * Reads the file into the values. A value that doesn't parse keeps its current value. True when the file was read
+     * and lacks a setting.
+     */
+    private boolean readFile(Path file) {
         stamp = lastModified(file);
         Map<String, String> read = new HashMap<>();
         try {
@@ -210,13 +253,15 @@ public final class ConfigSpec {
             }
         } catch (IOException e) {
             NeiAddon.LOGGER.warn("Could not read {}; keeping the current values", file, e);
-            return;
+            return false;
         }
+        boolean missing = false;
         for (ConfigValue<?> v : values) {
             String text = read.get(v.key);
             if (text == null) {
                 // a removed line goes back to its default, as on a fresh start
                 v.value = cast(v.def);
+                missing = true;
                 continue;
             }
             try {
@@ -225,6 +270,7 @@ public final class ConfigSpec {
                 NeiAddon.LOGGER.warn("Setting {} = {} is not valid; keeping {}", v.key, text, v.value);
             }
         }
+        return missing;
     }
 
     @SuppressWarnings("unchecked")
