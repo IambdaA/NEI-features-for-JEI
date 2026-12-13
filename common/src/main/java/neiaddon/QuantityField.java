@@ -9,7 +9,6 @@ import net.minecraft.world.item.ItemStack;
 import neiaddon.event.EventPriority;
 import neiaddon.event.SubscribeEvent;
 import neiaddon.event.ScreenEvent;
-import org.lwjgl.glfw.GLFW;
 
 /**
  * NEI's item quantity field (ItemQuantityField + the "+" / "-" buttons). The number is how many items "with count"
@@ -49,9 +48,7 @@ public final class QuantityField {
     }
 
     static boolean visible(Screen s) {
-        return s != null && AddonConfig.QUANTITY_WIDGET.get() && BookmarkPanel.supports(s) && width(s) >= MIN_WIDTH && Calculator.runtime != null
-            && Calculator.runtime.getIngredientListOverlay()
-                .isListDisplayed();
+        return s != null && AddonConfig.QUANTITY_WIDGET.get() && BookmarkPanel.supports(s) && width(s) >= MIN_WIDTH && JeiAreas.listShown();
     }
 
     // NEI's layout when the search box is not in the row: "-", the field, "+" across the whole item list
@@ -154,6 +151,7 @@ public final class QuantityField {
         // again, in case JEI laid out once more since the start of the frame
         keepHistory(s);
         GuiGraphics g = event.getGuiGraphics();
+        Pose.front(g);
         Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.identity();
@@ -177,12 +175,13 @@ public final class QuantityField {
         if (focused) {
             shown = text + ((System.currentTimeMillis() / 500) % 2 == 0 ? "_" : "");
         } else if (quantity() == 0) {
-            shown = "One stack";
+            shown = Lang.get("neiaddon.quantityfield.one_stack");
             color = 0xFF808080;
         } else {
             shown = Integer.toString(quantity());
         }
-        g.drawString(font, shown, x + (w - font.width(shown)) / 2, y + (H - 8) / 2, color, true);
+        // left-aligned, so the blinking cursor does not shift the number while typing (#59)
+        g.drawString(font, shown, x + 4, y + (H - 8) / 2, color, true);
         int less = x(s);
         int more = x(s) + width(s) - BTN;
         BookmarkPanel.button(g, font, less, y, BTN, H, "-", in(mx, my, less, y, BTN, H));
@@ -235,12 +234,12 @@ public final class QuantityField {
         if (!focused) return;
         event.setCanceled(true);
         int code = event.getKeyCode();
-        if (code == GLFW.GLFW_KEY_ESCAPE || code == GLFW.GLFW_KEY_ENTER || code == GLFW.GLFW_KEY_KP_ENTER) {
+        if (code == Keys.ESCAPE || code == Keys.ENTER || code == Keys.KP_ENTER) {
             unfocus();
-        } else if (code == GLFW.GLFW_KEY_BACKSPACE) {
+        } else if (code == Keys.BACKSPACE) {
             if (!text.isEmpty()) edit(text.substring(0, text.length() - 1));
-        } else if (code == GLFW.GLFW_KEY_UP || code == GLFW.GLFW_KEY_DOWN) {
-            edit(Integer.toString(Math.max(0, quantity() + (code == GLFW.GLFW_KEY_UP ? 1 : -1))));
+        } else if (code == Keys.UP || code == Keys.DOWN) {
+            edit(Integer.toString(Math.max(0, quantity() + (code == Keys.UP ? 1 : -1))));
         }
     }
 

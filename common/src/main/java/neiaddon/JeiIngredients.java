@@ -8,10 +8,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import net.minecraft.client.Minecraft;
 import mezz.jei.api.constants.VanillaTypes;
 import mezz.jei.api.gui.drawable.IDrawable;
 import mezz.jei.api.helpers.IGuiHelper;
 import mezz.jei.api.ingredients.IIngredientHelper;
+import mezz.jei.api.ingredients.IIngredientRenderer;
 import mezz.jei.api.ingredients.IIngredientType;
 import mezz.jei.api.ingredients.ITypedIngredient;
 import mezz.jei.api.ingredients.subtypes.UidContext;
@@ -39,6 +41,12 @@ import net.minecraft.world.item.TooltipFlag;
  * is logged once.
  */
 final class JeiIngredients {
+
+    /** The tooltip lines JEI's renderer gives an ingredient (26.4's JEI wants the tooltip context and the player as well). */
+    @SuppressWarnings({ "deprecation", "removal" })
+    static <V> List<Component> rendererTooltip(IIngredientRenderer<V> renderer, V ingredient, TooltipFlag flag) {
+        return renderer.getTooltip(ingredient, flag);
+    }
 
     static final String PREFIX = "ingredient:";
     private static final String TAG = "neiaddon_ingredient";
@@ -271,8 +279,7 @@ final class JeiIngredients {
         // copyWithAmount may hand back the same object on JEI's default; that is fine for a tooltip
         V copy = manager.getIngredientHelper(ref.type())
             .copyWithAmount(ref.value(), milliBuckets);
-        return new ArrayList<>(manager.getIngredientRenderer(ref.type())
-            .getTooltip(copy, flag));
+        return new ArrayList<>(rendererTooltip(manager.getIngredientRenderer(ref.type()), copy, flag));
     }
 
     /** A JEI focus on the ingredient, or null when it cannot be had. */

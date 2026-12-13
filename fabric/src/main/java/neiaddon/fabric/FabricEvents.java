@@ -5,10 +5,11 @@ import java.util.WeakHashMap;
 import neiaddon.NeiAddon;
 import neiaddon.event.Bus;
 import neiaddon.event.ClientChatReceivedEvent;
+import neiaddon.event.ClientTickEvent;
 import neiaddon.event.EventPriority;
 import neiaddon.event.ItemTooltipEvent;
+import neiaddon.event.RenderFrameEvent;
 import neiaddon.event.ScreenEvent;
-import neiaddon.event.TickEvent;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.item.v1.ItemTooltipCallback;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
@@ -19,6 +20,7 @@ import net.fabricmc.fabric.api.event.Event;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.resources.ResourceLocation;
+import neiaddon.Keys;
 import org.lwjgl.glfw.GLFW;
 
 /**
@@ -62,7 +64,7 @@ final class FabricEvents {
     }
 
     static void install() {
-        ClientTickEvents.END_CLIENT_TICK.register(client -> Bus.post(new TickEvent.ClientTickEvent(TickEvent.Phase.END)));
+        ClientTickEvents.END_CLIENT_TICK.register(client -> Bus.post(new ClientTickEvent.Post()));
         ItemTooltipCallback.EVENT.register((stack, flag, lines) -> Bus.post(new ItemTooltipEvent(stack, lines)));
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> Bus.post(new ClientChatReceivedEvent(message)));
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> hook(screen));
@@ -180,12 +182,12 @@ final class FabricEvents {
                 if (live(s, token)) Bus.post(new ScreenEvent.Render.Post(s, graphics, mouseX, mouseY, delta), p);
             });
         }
-        if (Bus.hasHandlers(TickEvent.RenderTickEvent.class)) {
+        if (Bus.hasHandlers(RenderFrameEvent.Post.class)) {
             // what is drawn must have reached the frame buffer when the crafting tree picture is taken
             render.register(FRAME, (s, graphics, mouseX, mouseY, delta) -> {
                 if (!live(s, token)) return;
                 graphics.flush();
-                Bus.post(new TickEvent.RenderTickEvent(TickEvent.Phase.END));
+                Bus.post(new RenderFrameEvent.Post());
             });
         }
     }
@@ -194,7 +196,7 @@ final class FabricEvents {
     private static void drag(Screen screen) {
         if (heldButton < 0 || heldScreen != screen) return;
         Minecraft mc = Minecraft.getInstance();
-        if (GLFW.glfwGetMouseButton(mc.getWindow().getWindow(), heldButton) != GLFW.GLFW_PRESS) {
+        if (GLFW.glfwGetMouseButton(mc.getWindow().getWindow(), heldButton) != Keys.PRESS) {
             heldButton = -1;
             return;
         }

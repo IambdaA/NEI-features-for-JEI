@@ -288,7 +288,7 @@ public final class RecipeShape {
         // items that stand for a fluid (NTM - Continuum) keep the amount in their data; the tooltip says it in mB
         long milli = StackIds.milliAmount(stack, id);
         if (milli > 0) count = milli;
-        return new Alt(McCompat.copyWithCount(stack, 1), (int) Math.min(Integer.MAX_VALUE, count));
+        return new Alt(stack.copyWithCount(1), (int) Math.min(Integer.MAX_VALUE, count));
     }
 
     /** The alternative for a fluid, given in millibuckets (the carrier stack of {@link FluidStacks}). */
@@ -498,8 +498,7 @@ public final class RecipeShape {
     private static String digest(String text) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-1")
-                .digest(
-                    text.getBytes(StandardCharsets.UTF_8));
+                .digest(text.getBytes(StandardCharsets.UTF_8));
             StringBuilder hex = new StringBuilder();
             for (int i = 0; i < 8; i++) hex.append(String.format("%02x", digest[i]));
             return hex.toString();

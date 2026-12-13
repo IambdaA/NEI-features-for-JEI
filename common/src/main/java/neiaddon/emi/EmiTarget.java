@@ -25,6 +25,7 @@ import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.Slot;
 import neiaddon.CraftSlots;
 import neiaddon.EmiCompat;
+import neiaddon.Lang;
 import neiaddon.NeiAddon;
 
 /**
@@ -35,9 +36,9 @@ import neiaddon.NeiAddon;
 @SuppressWarnings({ "rawtypes", "unchecked" })
 final class EmiTarget implements EmiCompat.RecipeHandle {
 
-    private static final String NOT_IN_GRID = "it is not made in this crafting grid";
-    private static final String FAILED = "EMI could not fill the grid";
-    private static final String CARRIED = "an item is held on the cursor";
+    private static final String NOT_IN_GRID = "neiaddon.autocraft.why.not_in_grid";
+    private static final String FAILED = "neiaddon.autocraft.why.emi_failed";
+    private static final String CARRIED = "neiaddon.autocraft.why.carried";
 
     private static boolean warnedShow;
     private static boolean warnedIcon;
@@ -172,8 +173,8 @@ final class EmiTarget implements EmiCompat.RecipeHandle {
         try {
             Fill fill = prepare(menu, 1);
             // prepare() is where a broken filler is found, so this is asked after it
-            if (fill == null) return fillBroken ? FAILED : NOT_IN_GRID;
-            if (!menu.getCarried().isEmpty()) return CARRIED;
+            if (fill == null) return Lang.get(fillBroken ? FAILED : NOT_IN_GRID);
+            if (!menu.getCarried().isEmpty()) return Lang.get(CARRIED);
             if (fill.handler().canCraft(recipe, fill.context())) return null;
             List<Boolean> available = fill.inventory().getCraftAvailability(recipe);
             List<EmiIngredient> inputs = recipe.getInputs();
@@ -183,18 +184,18 @@ final class EmiTarget implements EmiCompat.RecipeHandle {
                 if (!Boolean.FALSE.equals(available.get(i)) || input.isEmpty() || input.getEmiStacks().isEmpty()) continue;
                 missing.merge(input.getEmiStacks().get(0).getName().getString(), 1, Integer::sum);
             }
-            if (missing.isEmpty()) return "not enough ingredients";
-            StringBuilder out = new StringBuilder("missing ");
+            if (missing.isEmpty()) return Lang.get("neiaddon.autocraft.why.not_enough");
+            StringBuilder out = new StringBuilder();
             for (Map.Entry<String, Integer> e : missing.entrySet()) {
-                if (out.length() > 8) out.append(", ");
+                if (out.length() > 0) out.append(", ");
                 out.append(e.getKey());
                 if (e.getValue() > 1) out.append(" x")
                     .append(e.getValue());
             }
-            return out.toString();
+            return Lang.get("neiaddon.autocraft.why.missing", out);
         } catch (RuntimeException | LinkageError e) {
             warnFill(e);
-            return FAILED;
+            return Lang.get(FAILED);
         }
     }
 

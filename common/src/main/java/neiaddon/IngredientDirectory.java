@@ -17,7 +17,6 @@ import neiaddon.event.EventPriority;
 import neiaddon.event.ScreenEvent;
 import neiaddon.event.SubscribeEvent;
 import org.joml.Vector2ic;
-import org.lwjgl.glfw.GLFW;
 
 /**
  * The ingredient directory: a middle click on a recipe slot that cycles through several items (any planks, any wool...)
@@ -230,7 +229,7 @@ public final class IngredientDirectory {
                 // the chooser (issue #39): left click takes the item, Ctrl takes it and remembers it as the default
                 if (event.getButton() == 0) {
                     String id = optionIds.get(i);
-                    boolean remember = Screen.hasControlDown();
+                    boolean remember = McCompat.ctrl();
                     Bookmarks.Entry entry = selecting;
                     String fromItem = selectingItem;
                     List<List<String>> sets = selectingSets;
@@ -265,7 +264,7 @@ public final class IngredientDirectory {
             return;
         }
         if (event.getButton() != 2 || !RecipeHearts.isRecipesScreen(s)) return;
-        List<RecipeShape.Alt> alts = RecipeHearts.hoveredSlotAlts();
+        List<RecipeShape.Alt> alts = RecipeHearts.slotAltsAt((int) mx, (int) my);
         // EMI's recipe screen: a recipe without a heart has no hovered view, so ask EMI's slot widgets directly
         if (alts.isEmpty() && EmiCompat.isRecipeScreen(s)) alts = EmiCompat.recipeSlotAlts(s, (int) mx, (int) my);
         if (alts.size() < 2) return;
@@ -296,7 +295,7 @@ public final class IngredientDirectory {
     static void onKey(ScreenEvent.KeyPressed.Pre event) {
         if (!open()) return;
         int code = event.getKeyCode();
-        if (code == GLFW.GLFW_KEY_ESCAPE) {
+        if (code == Keys.ESCAPE) {
             close();
             event.setCanceled(true);
             return;
@@ -347,7 +346,7 @@ public final class IngredientDirectory {
         int h = height();
         g.fill(x - 1, y - 1, x + w + 1, y + h + 1, BORDER);
         g.fill(x, y, x + w, y + h, BACKGROUND);
-        String title = items.size() + " accepted items";
+        String title = Lang.get("neiaddon.directory.accepted_items", items.size());
         g.drawString(font, title, x + PAD, y + PAD, 0xFFE0E0E0, true);
         String chosen = selecting != null ? selecting.itemId() : selectingItem;
         String saved = selecting == null ? null : TagDefaults.defaultFor(selecting.options);
@@ -370,7 +369,7 @@ public final class IngredientDirectory {
                         g.fill(cx, cy + 1, cx + 1, cy + CELL - 1, MARK);
                         g.fill(cx + CELL - 1, cy + 1, cx + CELL, cy + CELL, MARK);
                     }
-                    if (id.equals(saved)) g.drawString(font, "D", cx + CELL - 6, cy + CELL - 8, MARK, true);
+                    if (id.equals(saved)) g.drawString(font, Lang.get("neiaddon.ingredientdirectory.saved_mark"), cx + CELL - 6, cy + CELL - 8, MARK, true);
                 }
             }
         }
@@ -382,11 +381,11 @@ public final class IngredientDirectory {
         if (mc.level == null) return;
         List<Component> tip = new ArrayList<>(stack.getTooltipLines(mc.player, net.minecraft.world.item.TooltipFlag.Default.NORMAL));
         if (tip.isEmpty()) tip.add(FluidStacks.name(stack));
-        tip.add(Component.literal(!selectMode()
-            ? "§7Click: recipes, right click: uses"
+        tip.add(Component.literal("§7" + Lang.get(!selectMode()
+            ? "neiaddon.directory.click_recipes_uses"
             : selecting != null
-            ? "§7Click: use for this slot; Ctrl: use and keep as the default"
-            : "§7Click: use in the whole tree; Ctrl: use and keep as the default"));
+            ? "neiaddon.directory.click_use_slot"
+            : "neiaddon.directory.click_use_tree")));
         HotkeyTips.addModName(tip, stack);
         List<FormattedCharSequence> lines = new ArrayList<>();
         for (Component line : tip) lines.addAll(font.split(line, 260));

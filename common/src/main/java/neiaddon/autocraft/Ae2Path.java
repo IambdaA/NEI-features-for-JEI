@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import neiaddon.Ae2Crafting;
 import neiaddon.FluidStacks;
+import neiaddon.Lang;
 import neiaddon.NeiAddon;
 import neiaddon.RecipeData;
 import neiaddon.RecipeLookup;
@@ -152,9 +153,8 @@ final class Ae2Path {
      */
     static void ae2Skip(String made, String wanted) {
         String names = ae2NotInGrid(current);
-        String text = wanted + ": the grid made " + made + (names.isEmpty()
-            ? " (every ingredient is in the grid; another recipe takes them)"
-            : "; " + names + " did not reach the grid");
+        String text = names.isEmpty() ? Lang.get("neiaddon.autocraft.ae2.grid_made_other", wanted, made)
+            : Lang.get("neiaddon.autocraft.ae2.grid_made_other_missing", wanted, made, names);
         skipped.put(current, text);
         NeiAddon.LOGGER.info("Autocrafting: skipped {}, the grid made {} instead of {}", current, made, wanted);
         clicksLeft = 0;
@@ -192,7 +192,7 @@ final class Ae2Path {
             }
             if (++ae2ClearDeposits > AE2_CLEAR_DEPOSITS) {
                 // no cleanup: its cursor step would try the same put again
-                sayStopped("what is on the cursor could not be put away");
+                sayStopped(Lang.get("neiaddon.autocraft.why.cursor_not_put_away"));
                 stop();
                 return;
             }
@@ -324,7 +324,7 @@ final class Ae2Path {
         if (awaiting) {
             if (lastWasCraft) {
                 if (ItemStack.matches(carried, ae2Carried)) {
-                    if (++waited > TIMEOUT) fail("the terminal did not answer a craft");
+                    if (++waited > TIMEOUT) fail(Lang.get("neiaddon.autocraft.ae2.no_answer_craft"));
                     return;
                 }
                 awaiting = false;
@@ -334,7 +334,7 @@ final class Ae2Path {
                 boolean added = !carried.isEmpty() && (ae2Carried.isEmpty() || ItemStack.isSameItemSameTags(carried, ae2Carried))
                     && grew > 0 && grew % ae2Adds == 0 && grew / ae2Adds <= ae2Crafts;
                 if (!added) {
-                    fail("a craft in the terminal did not put its results on the cursor");
+                    fail(Lang.get("neiaddon.autocraft.ae2.craft_no_cursor"));
                     return;
                 }
                 noteCrafted(grew / ae2Adds);
@@ -345,7 +345,7 @@ final class Ae2Path {
                 }
             } else {
                 if (menu.getStateId() == clickState) {
-                    if (++waited > TIMEOUT) fail("the server did not answer a click");
+                    if (++waited > TIMEOUT) fail(Lang.get("neiaddon.autocraft.why.no_answer_click"));
                     return;
                 }
                 awaiting = false;
@@ -385,7 +385,7 @@ final class Ae2Path {
             && Ae2Crafting.canCraftStack() ? perStack : 1;
         Speed.spend(ae2Crafts);
         if (!(ae2Crafts > 1 ? Ae2Crafting.craftStack(result) : Ae2Crafting.craftOne(result))) {
-            fail("AE2's craft action could not be sent");
+            fail(Lang.get("neiaddon.autocraft.ae2.action_not_sent"));
             return;
         }
         awaiting = true;
@@ -403,7 +403,7 @@ final class Ae2Path {
         Slot target = inventorySlotFor(carried);
         if (target == null) {
             if (ae2 && ae2PutIntoNetwork(carried)) return;
-            fail("no room in the inventory for what is on the cursor");
+            fail(Lang.get("neiaddon.autocraft.why.no_room_cursor"));
             return;
         }
         ae2Landed(carried);
@@ -482,7 +482,7 @@ final class Ae2Path {
     static void ae2GridLeft() {
         NeiAddon.LOGGER.info("Autocrafting: the AE2 terminal's grid was not cleared");
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player != null) mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
-            "§6[NEI Features] §eAutocrafting left items in the terminal's crafting grid."));
+        if (mc.player != null) mc.player.sendSystemMessage(
+            chat(Lang.get("neiaddon.autocraft.ae2.grid_left")));
     }
 }

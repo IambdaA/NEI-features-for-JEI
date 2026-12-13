@@ -5,13 +5,16 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.ChatComponent;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.world.item.ItemStack;
 
-/** The bits of the client API that differ between Minecraft versions. This is the 1.20.1 copy. */
+/**
+ * The client calls that differ between Minecraft versions, so the code that uses them reads the same in every version.
+ * A difference used in one place stays there as an //#if block; one used in many places belongs here.
+ */
 public final class McCompat {
 
     private McCompat() {}
 
+    /** The open screen, or null. */
     public static Screen screen() {
         return Minecraft.getInstance().screen;
     }
@@ -28,15 +31,23 @@ public final class McCompat {
         return key.getType() == InputConstants.Type.KEYSYM && mapping.matches(key.getValue(), InputConstants.UNKNOWN.getValue());
     }
 
-    static boolean shift() {
+    /** The partial tick of the frame being drawn (26.4 no longer passes it to the draw methods). */
+    public static float partialTick() {
+        return 0f;
+    }
+
+    /** Whether Shift is held. */
+    public static boolean shift() {
         return Screen.hasShiftDown();
     }
 
-    static boolean ctrl() {
+    /** Whether Ctrl (Cmd on a Mac) is held. */
+    public static boolean ctrl() {
         return Screen.hasControlDown();
     }
 
-    static boolean alt() {
+    /** Whether Alt is held. */
+    public static boolean alt() {
         return Screen.hasAltDown();
     }
 
@@ -61,11 +72,5 @@ public final class McCompat {
 
     static int guiTicks() {
         return Minecraft.getInstance().gui.getGuiTicks();
-    }
-
-    static ItemStack copyWithCount(ItemStack stack, int count) {
-        ItemStack copy = stack.copy();
-        copy.setCount(count);
-        return copy;
     }
 }

@@ -44,7 +44,6 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.TooltipFlag;
-import org.lwjgl.glfw.GLFW;
 
 /**
  * NEI's crafting tree window ({@code GuiCraftingTree}): the recipes of a bookmark group in crafting-chain mode drawn as
@@ -205,7 +204,7 @@ public final class CraftingTreeScreen extends Screen {
         menuOpen = false;
         statsGrab = -1;
 
-        search = new EditBox(font, width - MARGIN - searchWidth() - PADDING, MARGIN + 5, searchWidth(), 14, Component.literal("Search"));
+        search = new EditBox(font, width - MARGIN - searchWidth() - PADDING, MARGIN + 5, searchWidth(), 14, Lang.text("neiaddon.tree.search"));
         search.setMaxLength(256);
         search.setResponder(text -> onSearchTextChanged());
 
@@ -618,12 +617,21 @@ public final class CraftingTreeScreen extends Screen {
     static ItemStack stackOf(String id, Object payload) {
         if (payload instanceof Bookmarks.Entry e && e.key != null) return e.key.sample;
         if (payload instanceof ItemStack s) return s;
+        // asked for every drawn node every frame: the stack of an id is made once (nothing here changes it)
+        ItemStack cached = ID_STACKS.get(id);
+        if (cached != null) return cached;
+        ItemStack made;
         try {
-            return FluidStacks.stackOf(id);
+            made = FluidStacks.stackOf(id);
         } catch (RuntimeException e) {
-            return ItemStack.EMPTY;
+            made = ItemStack.EMPTY;
         }
+        if (ID_STACKS.size() > 4096) ID_STACKS.clear();
+        ID_STACKS.put(id, made);
+        return made;
     }
+
+    private static final Map<String, ItemStack> ID_STACKS = new HashMap<>();
 
     private static ItemStack stackOf(ChainItem item) {
         return stackOf(item.item, item.payload);
@@ -1744,12 +1752,12 @@ public final class CraftingTreeScreen extends Screen {
 
     @Override
     public boolean keyPressed(int code, int scanCode, int modifiers) {
-        if (code == GLFW.GLFW_KEY_ESCAPE) {
+        if (code == Keys.ESCAPE) {
             onClose();
             return true;
         }
         if (search.isFocused()) {
-            if (code == GLFW.GLFW_KEY_ENTER || code == GLFW.GLFW_KEY_KP_ENTER) {
+            if (code == Keys.ENTER || code == Keys.KP_ENTER) {
                 if (ui.searchItemResult == null) onSearchTextChanged();
                 else searchGoTo(ui.searchItemResult, !McCompat.shift());
                 return true;

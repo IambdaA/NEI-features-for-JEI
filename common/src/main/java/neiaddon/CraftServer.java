@@ -1137,7 +1137,7 @@ public final class CraftServer {
             resultSlot.onQuickCraft(stack, before);
             setResult(ItemStack.EMPTY);
             resultSlot.onTake(player, stack);
-            if (!stack.isEmpty()) player.drop(stack, false);
+            if (!stack.isEmpty()) dropStack(player, stack);
             tookResult = false;
             return true;
         }
@@ -1189,12 +1189,13 @@ public final class CraftServer {
                     // dropped below
                 }
             }
-            if (!stack.isEmpty()) player.drop(stack, false);
+            if (!stack.isEmpty()) dropStack(player, stack);
         }
 
         /**
-         * The grid goes into the terminal's storage, one cell at a time. The cell is emptied first, so a throw can't leave the stack in both;
-         * what the storage refuses goes back into its cell (the caller sends it on to the player with gridToInventory).
+         * The grid goes into the terminal's storage, one cell at a time. The cell is emptied first, so a throw can't
+         * leave the stack in both; what the storage refuses goes back into its cell (the caller sends it on to the
+         * player with gridToInventory).
          */
         private void gridToStorage() throws ReflectiveOperationException {
             for (Slot cell : grid) {
@@ -1207,12 +1208,12 @@ public final class CraftServer {
                     rest = (ItemStack) tomsPush.invoke(tomsTile, moving);
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                     if (cell.getItem().isEmpty()) cell.set(moving);
-                    else player.drop(moving, false);
+                    else dropStack(player, moving);
                     throw e;
                 }
                 if (rest != null && !rest.isEmpty()) {
                     if (cell.getItem().isEmpty()) cell.set(rest);
-                    else player.drop(rest, false);
+                    else dropStack(player, rest);
                 }
             }
         }
@@ -1497,7 +1498,7 @@ public final class CraftServer {
                 return;
             }
             putInto(places, stack);
-            if (!stack.isEmpty()) player.drop(stack, false);
+            if (!stack.isEmpty()) dropStack(player, stack);
         }
 
         /**
@@ -1603,11 +1604,11 @@ public final class CraftServer {
                 } catch (RuntimeException | LinkageError e) {
                     if (!moving.isEmpty()) {
                         if (cell.getItem().isEmpty()) cell.set(moving);
-                        else player.drop(moving, false);
+                        else dropStack(player, moving);
                     }
                     throw e;
                 }
-                if (!moving.isEmpty()) player.drop(moving, false);
+                if (!moving.isEmpty()) dropStack(player, moving);
             }
         }
 
@@ -1629,7 +1630,7 @@ public final class CraftServer {
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                     if (!moving.isEmpty()) {
                         if (cell.getItem().isEmpty()) cell.set(moving);
-                        else player.drop(moving, false);
+                        else dropStack(player, moving);
                     }
                     throw e;
                 }
@@ -1738,7 +1739,7 @@ public final class CraftServer {
                 return;
             }
             int rest = carried.getCount();
-            player.drop(carried.copy(), false);
+            dropStack(player, carried.copy());
             ae2Dropped += rest;
             menu.setCarried(ItemStack.EMPTY);
         }
@@ -1986,7 +1987,7 @@ public final class CraftServer {
             // always empty: a leftover that didn't fit is dropped below and must not stay takeable in the slot
             setResult(ItemStack.EMPTY);
             resultSlot.onTake(player, stack);
-            if (!stack.isEmpty()) player.drop(stack, false);
+            if (!stack.isEmpty()) dropStack(player, stack);
             tookResult = false;
             return true;
         }
@@ -2071,5 +2072,10 @@ public final class CraftServer {
         public void fillStackedContents(StackedContents contents) {
             for (ItemStack stack : items) contents.accountSimpleStack(stack);
         }
+    }
+
+    /** Drops a stack at the player's feet, as the server would for a click that threw it. */
+    private static void dropStack(net.minecraft.world.entity.player.Player player, ItemStack stack) {
+        player.drop(stack, false);
     }
 }

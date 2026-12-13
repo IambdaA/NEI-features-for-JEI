@@ -146,11 +146,11 @@ public final class ColorPickerScreen extends Screen {
         int y = t + size() + 10;
         g.fill(l, y, l + 60, y + 20, 0xFF000000 | before);
         g.fill(l + 60, y, l + 120, y + 20, 0xFF000000 | current());
-        g.drawString(font, "old", l + 4, y + 6, 0xFFFFFFFF, true);
-        g.drawString(font, "new", l + 64, y + 6, 0xFFFFFFFF, true);
+        g.drawString(font, Lang.get("neiaddon.colorpickerscreen.old"), l + 4, y + 6, 0xFFFFFFFF, true);
+        g.drawString(font, Lang.get("neiaddon.colorpickerscreen.new"), l + 64, y + 6, 0xFFFFFFFF, true);
         String hex = String.format("#%06X", current());
         g.drawString(font, hex, l + size() + 10 + BAR - font.width(hex), y + 6, 0xFFFFFFFF, true);
-        BookmarkPanel.button(g, font, width / 2 - 100, t + size() + 56, 200, 20, "Done", inDone(mouseX, mouseY));
+        BookmarkPanel.button(g, font, width / 2 - 100, t + size() + 56, 200, 20, Lang.get("neiaddon.colorpickerscreen.done"), inDone(mouseX, mouseY));
     }
 
     @Override

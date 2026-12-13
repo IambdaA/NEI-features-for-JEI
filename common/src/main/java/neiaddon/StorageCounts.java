@@ -57,8 +57,7 @@ public final class StorageCounts {
 
     private static String key(ItemStack stack) {
         if (FluidStacks.isFluid(stack)) return FluidStacks.PREFIX + FluidStacks.fluidIdOf(stack);
-        return BuiltInRegistries.ITEM.getKey(stack.getItem())
-            .toString();
+        return RecipeData.itemId(stack.getItem());
     }
 
     private static Class<?> superNamed(Class<?> c, String simpleName) {
@@ -72,10 +71,23 @@ public final class StorageCounts {
     /** Item and fluid ids -> amounts of the open AE2 terminal or Refined Storage 1 grid, refreshed a few times a second. */
     private static Map<String, Long> counts(Screen s) {
         long now = System.nanoTime();
-        if (s == countedScreen && now - countedAt < REFRESH_NANOS) return counts;
+        if (s == countedScreen && now - countedAt < refreshNanos) return counts;
         countedScreen = s;
         countedAt = now;
         counts = null;
+        try {
+            read(s);
+        } finally {
+            // a big network takes a while to read: wait at least 20 times the reading time before the next read, so
+            // the counts never take more than about 5% of the frame time (a small one still refreshes every 250 ms)
+            refreshNanos = Math.max(REFRESH_NANOS, Math.min(5_000_000_000L, (System.nanoTime() - now) * 20));
+        }
+        return counts;
+    }
+
+    private static long refreshNanos = REFRESH_NANOS;
+
+    private static void read(Screen s) {
         if (!aeFailed) {
             Class<?> terminal = superNamed(s.getClass(), "MEStorageScreen");
             if (terminal != null) counts = readAe2(s, terminal);
@@ -86,7 +98,6 @@ public final class StorageCounts {
             Class<?> grid = superNamed(s.getClass(), "GridScreen");
             if (grid != null) counts = readRs1(s);
         }
-        return counts;
     }
 
     private static Map<String, Long> readAe2(Screen s, Class<?> terminal) {
@@ -207,6 +218,6 @@ public final class StorageCounts {
     static void onTooltip(ItemTooltipEvent event) {
         long n = count(event.getItemStack());
         if (n >= 0) event.getToolTip()
-            .add(Component.literal("§bIn storage: " + format(event.getItemStack(), n)));
+            .add(Component.literal("§b" + Lang.get("neiaddon.storage.in_storage", format(event.getItemStack(), n))));
     }
 }

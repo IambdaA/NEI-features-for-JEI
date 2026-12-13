@@ -1,7 +1,7 @@
 ## Crafting tree (T over a crafting-chain group, or T over a recipe heart)
 
 Port of NEI's `GuiCraftingTree`. The pure parts are in `chain/` (`TreeMath`, `TreeGraph`, `TreeLayout`, `TreeCamera`,
-`TreeStats`, `TreeStatsLayout`, `ReadableNumber`, tested by `tools/TreeCheck.java`); the window is `CraftingTreeScreen`
+`TreeStats`, `TreeStatsLayout`, `ReadableNumber`, tested by `checks/java/TreeCheck.java`); the window is `CraftingTreeScreen`
 (with `TreeDraw` for the texture pieces, `TreeState` for the settings and the per-group view, `TreeRecipes` for the
 picking a recipe in JEI's recipe screen).
 

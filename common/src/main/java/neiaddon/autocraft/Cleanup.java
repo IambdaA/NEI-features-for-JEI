@@ -7,6 +7,7 @@ import java.util.Map;
 import neiaddon.AddonConfig;
 import neiaddon.Ae2Crafting;
 import neiaddon.CraftSlots;
+import neiaddon.Lang;
 import neiaddon.NeiAddon;
 import neiaddon.RecipeData;
 import neiaddon.Tools;
@@ -630,7 +631,7 @@ final class Cleanup {
     static void topUp(Minecraft mc, Slot result) {
         if (awaiting) {
             if (menu.getStateId() == clickState) {
-                if (++waited > TIMEOUT) fail("the server did not answer while filling the grid");
+                if (++waited > TIMEOUT) fail(Lang.get("neiaddon.autocraft.fill.no_answer"));
                 return;
             }
             awaiting = false;
@@ -659,11 +660,11 @@ final class Cleanup {
             topTarget.clear();
             if (!menu.getCarried()
                 .isEmpty()) {
-                fail("something was left on the cursor after filling the grid");
+                fail(Lang.get("neiaddon.autocraft.fill.cursor_left"));
                 return;
             }
             if (!result.hasItem() || gridSets() < 1) {
-                fail("the grid is not a full set after filling it");
+                fail(Lang.get("neiaddon.autocraft.fill.not_full_set"));
                 return;
             }
             if (wrongResult(result)) return;
@@ -707,7 +708,7 @@ final class Cleanup {
         // every click at once: this side applies each one right away, and they are plain moves the server does the same way
         for (int clicks = 0;; clicks++) {
             if (clicks >= TOPUP_CLICKS) {
-                fail("filling the grid took too many clicks");
+                fail(Lang.get("neiaddon.autocraft.fill.too_many_clicks"));
                 return;
             }
             ItemStack carried = menu.getCarried();
@@ -720,7 +721,7 @@ final class Cleanup {
                 if (carried.isEmpty()) break;
                 Slot back = putBackSlot(carried);
                 if (back == null) {
-                    fail("no room in the inventory for what is on the cursor");
+                    fail(Lang.get("neiaddon.autocraft.why.no_room_cursor"));
                     return;
                 }
                 slotId = back.index;
@@ -729,7 +730,7 @@ final class Cleanup {
                 Slot slot = topSlots.get(topIndex);
                 ItemStack in = slot.getItem();
                 if (in.isEmpty()) {
-                    fail("a grid slot emptied while the grid was being filled");
+                    fail(Lang.get("neiaddon.autocraft.fill.slot_emptied"));
                     return;
                 }
                 int need = topTarget.get(slot) - in.getCount();
@@ -740,7 +741,7 @@ final class Cleanup {
                 } else if (!carried.isEmpty()) {
                     Slot back = putBackSlot(carried);
                     if (back == null) {
-                        fail("no room in the inventory for what is on the cursor");
+                        fail(Lang.get("neiaddon.autocraft.why.no_room_cursor"));
                         return;
                     }
                     slotId = back.index;
@@ -774,7 +775,7 @@ final class Cleanup {
             clickNoWait(mc, slotId, button);
             if (menu.getCarried()
                 .getCount() == before && ItemStack.isSameItemSameTags(menu.getCarried(), carried)) {
-                fail("a click while filling the grid did nothing");
+                fail(Lang.get("neiaddon.autocraft.fill.click_nothing"));
                 return;
             }
         }

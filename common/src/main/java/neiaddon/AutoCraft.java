@@ -4,8 +4,8 @@ import neiaddon.autocraft.Runner;
 import neiaddon.autocraft.ServerPath;
 import neiaddon.chain.ChainAutocraft;
 import neiaddon.chain.ChainMath;
+import neiaddon.event.ClientTickEvent;
 import neiaddon.event.SubscribeEvent;
-import neiaddon.event.TickEvent;
 
 /**
  * NEI's autocrafting (Shift + C): works through a crafting chain recipe by recipe. For each craft it has JEI's recipe
@@ -45,7 +45,7 @@ public final class AutoCraft {
     }
 
     @SubscribeEvent
-    static void onTick(TickEvent.ClientTickEvent event) {
+    static void onTick(ClientTickEvent.Post event) {
         Runner.onTick(event);
     }
 

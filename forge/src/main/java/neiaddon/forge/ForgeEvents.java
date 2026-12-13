@@ -2,14 +2,16 @@ package neiaddon.forge;
 
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import neiaddon.event.Bus;
 import neiaddon.event.ClientChatReceivedEvent;
+import neiaddon.event.ClientTickEvent;
 import neiaddon.event.ItemTooltipEvent;
+import neiaddon.event.RenderFrameEvent;
 import neiaddon.event.ScreenEvent;
-import neiaddon.event.TickEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.EventPriority;
-import org.lwjgl.glfw.GLFW;
+import neiaddon.Keys;
 
 /**
  * Hooks Forge's events to the addon's own bus. One Forge listener per priority that has handlers, so the order
@@ -42,8 +44,15 @@ final class ForgeEvents {
         }
     }
 
-    private static TickEvent.Phase phase(net.minecraftforge.event.TickEvent.Phase p) {
-        return p == net.minecraftforge.event.TickEvent.Phase.END ? TickEvent.Phase.END : TickEvent.Phase.START;
+    /** Forge posts its tick events twice a tick (START and END); the addon's tick and frame events are the END ones. */
+    private static <N extends net.minecraftforge.event.TickEvent, E extends neiaddon.event.Event> void bridgeEnd(
+        Class<N> nativeType, Class<E> ours, Supplier<E> make) {
+        for (neiaddon.event.EventPriority p : neiaddon.event.EventPriority.values()) {
+            if (!Bus.hasHandlers(ours, p)) continue;
+            MinecraftForge.EVENT_BUS.addListener(priority(p), false, nativeType, (N event) -> {
+                if (event.phase == net.minecraftforge.event.TickEvent.Phase.END) Bus.post(make.get(), p);
+            });
+        }
     }
 
     static void install() {
@@ -69,7 +78,7 @@ final class ForgeEvents {
             if (!Bus.hasHandlers(neiaddon.event.InputEvent.MouseButtonPre.class, p)) continue;
             MinecraftForge.EVENT_BUS.addListener(priority(p), false, net.minecraftforge.client.event.InputEvent.MouseButton.Pre.class,
                 (net.minecraftforge.client.event.InputEvent.MouseButton.Pre event) -> {
-                    if (event.getAction() != GLFW.GLFW_PRESS) return;
+                    if (event.getAction() != Keys.PRESS) return;
                     neiaddon.event.InputEvent.MouseButtonPre mine = new neiaddon.event.InputEvent.MouseButtonPre(event.getButton());
                     Bus.post(mine, p);
                     if (mine.isCanceled()) event.setCanceled(true);
@@ -122,16 +131,8 @@ final class ForgeEvents {
             ScreenEvent.Opening.class,
             e -> new ScreenEvent.Opening(e.getCurrentScreen(), e.getNewScreen()),
             (n, m) -> {});
-        bridge(
-            net.minecraftforge.event.TickEvent.ClientTickEvent.class,
-            TickEvent.ClientTickEvent.class,
-            e -> new TickEvent.ClientTickEvent(phase(e.phase)),
-            (n, m) -> {});
-        bridge(
-            net.minecraftforge.event.TickEvent.RenderTickEvent.class,
-            TickEvent.RenderTickEvent.class,
-            e -> new TickEvent.RenderTickEvent(phase(e.phase)),
-            (n, m) -> {});
+        bridgeEnd(net.minecraftforge.event.TickEvent.ClientTickEvent.class, ClientTickEvent.Post.class, ClientTickEvent.Post::new);
+        bridgeEnd(net.minecraftforge.event.TickEvent.RenderTickEvent.class, RenderFrameEvent.Post.class, RenderFrameEvent.Post::new);
         bridge(
             net.minecraftforge.client.event.ClientChatReceivedEvent.class,
             ClientChatReceivedEvent.class,

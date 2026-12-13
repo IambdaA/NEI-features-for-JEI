@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import neiaddon.event.ClientTickEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -18,7 +19,6 @@ import neiaddon.chain.ChainPull;
 import neiaddon.event.EventPriority;
 import neiaddon.event.ScreenEvent;
 import neiaddon.event.SubscribeEvent;
-import neiaddon.event.TickEvent;
 import neiaddon.platform.ClientPlatform;
 
 /**
@@ -60,8 +60,8 @@ final class ChainHighlight {
     private ChainHighlight() {}
 
     @SubscribeEvent
-    static void onTick(TickEvent.ClientTickEvent event) {
-        if (event.phase == TickEvent.Phase.END) ticks++;
+    static void onTick(ClientTickEvent.Post event) {
+        ticks++;
     }
 
     /** Last of the render handlers, so the bookmark panel has laid itself out for this frame ({@link BookmarkPanel#isActive}). */

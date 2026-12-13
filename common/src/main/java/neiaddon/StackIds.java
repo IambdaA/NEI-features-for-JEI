@@ -124,7 +124,7 @@ public final class StackIds {
                 + Base64.getUrlEncoder()
                     .withoutPadding()
                     .encodeToString(uid.getBytes(StandardCharsets.UTF_8));
-            known.putIfAbsent(id, McCompat.copyWithCount(stack, 1));
+            known.putIfAbsent(id, stack.copyWithCount(1));
             return id;
         } catch (RuntimeException e) {
             return null;

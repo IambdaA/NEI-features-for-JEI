@@ -1,0 +1,3 @@
+package mezz.jei.api.gui.drawable;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+public interface IDrawable { int getWidth(); int getHeight(); void draw(GuiGraphicsExtractor g, int xOffset, int yOffset); }

@@ -46,6 +46,7 @@ public final class RecipeHearts {
 
     private static final String JEI_RECIPES_GUI = "mezz.jei.gui.recipes.RecipesGui";
     private static final long FRESH_NANOS = 150_000_000L;
+    private static final long RECENT_NANOS = 1_000_000_000L;
 
     /** The recipes of the open recipe screen, as their hearts report them every frame (for the highlight of owned items). */
     private static final List<Controller> visible = new ArrayList<>();
@@ -54,6 +55,9 @@ public final class RecipeHearts {
     private static long heartStamp;
     private static long viewStamp;
     private static int hoverX, hoverY;
+    /** One warning for a failed pick for the crafting tree (see {@link Controller#pickForTree}). */
+    private static boolean warnedPick;
+    private static boolean warnedCreate;
 
     private RecipeHearts() {}
 
@@ -72,7 +76,7 @@ public final class RecipeHearts {
         try {
             return new Controller(view, false);
         } catch (RuntimeException e) {
-            // called for every recipe on every EMI page: one warning, then debug
+            // called for every recipe on every page: one warning, then debug
             if (!warnedCreate) {
                 warnedCreate = true;
                 NeiAddon.LOGGER.warn("Could not create the favorite button for a recipe", e);
@@ -82,10 +86,6 @@ public final class RecipeHearts {
             return null;
         }
     }
-
-    private static boolean warnedCreate;
-    /** One warning for a failed pick for the crafting tree (see {@link Controller#pickForTree}). */
-    private static boolean warnedPick;
 
     // ---------------------------------------------------------------- the icon
 
@@ -257,6 +257,11 @@ public final class RecipeHearts {
             return usable();
         }
 
+        /** Is this recipe the favorite of the selected result (the heart is red)? */
+        public boolean on() {
+            return isOn();
+        }
+
         /** The heart's icon: red when this recipe is the favorite of the selected result, else grey. */
         public IDrawable icon() {
             return isOn() ? ICON_ON : ICON_OFF;
@@ -324,12 +329,12 @@ public final class RecipeHearts {
             if (resultIds.size() > 1) tooltip.add(Component.literal("§7" + nameOf(resultIds.get(selected))));
             Map<String, String> keys = new HashMap<>();
             keys.put(CalcKeys.TREE.getTranslatedKeyMessage()
-                .getString(), "Open Recipe Tree");
-            keys.put(HotkeyTips.keys("SHIFT", HotkeyTips.addKey()), "Bookmark Recipe Tree");
+                .getString(), Lang.get("neiaddon.favorites.open_tree"));
+            keys.put(HotkeyTips.keys("SHIFT", HotkeyTips.addKey()), Lang.get("neiaddon.favorites.bookmark_tree"));
             if (resultIds.size() > 1) {
-                if (scrolls()) keys.put("Mouse wheel", "Change result");
+                if (scrolls()) keys.put(Lang.get("neiaddon.favorites.mouse_wheel"), Lang.get("neiaddon.favorites.change_result"));
                 else keys.put(HotkeyTips.keys("SHIFT", CalcKeys.FAVORITE.getTranslatedKeyMessage()
-                    .getString()), "Over a result: Favorite it");
+                    .getString()), Lang.get("neiaddon.favorites.over_result"));
             }
             for (String line : HotkeyTips.hotkeyLines(keys)) tooltip.add(Component.literal(line));
             return tooltip;
@@ -408,8 +413,34 @@ public final class RecipeHearts {
         return recipe == null ? List.of() : recipe.slotAlts();
     }
 
+    /**
+     * Everything the slot at the point accepts. A click can arrive before the screen has drawn a frame with the mouse
+     * there (a fast click after a move, a slow frame), so the hover state is stale; ask the recipes drawn in the last
+     * moments about the click's own position instead, and fall back to the hover state.
+     */
+    static List<RecipeShape.Alt> slotAltsAt(int mx, int my) {
+        if (onRecipesScreen()) {
+            long now = System.nanoTime();
+            Controller best = null;
+            for (Controller c : new ArrayList<>(visible)) {
+                // a slow frame can be over 150 ms old; a page change within the last second is the rare cost
+                if (now - c.seen > RECENT_NANOS || !c.view.isMouseOver(mx, my)) continue;
+                if (best == null || c.seen > best.seen) best = c;
+            }
+            if (best != null) {
+                List<RecipeShape.Alt> alts = best.view.altsAt(mx, my, false);
+                if (!alts.isEmpty()) return alts;
+            }
+        }
+        return hoveredSlotAlts();
+    }
+
     /** Translucent green over an ingredient that is in the inventory. */
     private static final int PRESENT_COLOR = 0x6000C800;
+
+    private static Map<String, Long> presentHave;
+    private static Object presentMenu;
+    private static long presentAt;
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     static void onRenderPresent(ScreenEvent.Render.Post event) {
@@ -418,12 +449,19 @@ public final class RecipeHearts {
         if (visible.isEmpty() || !AddonConfig.HIGHLIGHT_PRESENT.get() || !onRecipesScreen()) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return;
-        Map<String, Long> have = new HashMap<>();
-        for (net.minecraft.world.inventory.Slot slot : mc.player.containerMenu.slots) {
-            if (slot.hasItem() && !CraftSlots.isResult(slot)) {
-                have.merge(RecipeData.idOf(slot.getItem()), (long) slot.getItem()
-                    .getCount(), Long::sum);
+        // the inventory is counted at most every 50 ms (this runs every frame on the recipe screen)
+        Map<String, Long> have = presentHave;
+        if (have == null || presentMenu != mc.player.containerMenu || now - presentAt > 50_000_000L) {
+            have = new HashMap<>();
+            for (net.minecraft.world.inventory.Slot slot : mc.player.containerMenu.slots) {
+                if (slot.hasItem() && !CraftSlots.isResult(slot)) {
+                    have.merge(RecipeData.idOf(slot.getItem()), (long) slot.getItem()
+                        .getCount(), Long::sum);
+                }
             }
+            presentHave = have;
+            presentMenu = mc.player.containerMenu;
+            presentAt = now;
         }
         for (Controller c : visible) {
             try {
@@ -651,7 +689,7 @@ public final class RecipeHearts {
         boolean on = Favorites.sameRecipe(recipe.shape.id, Favorites.recipeFor(result));
         java.util.Map<String, String> keys = new java.util.HashMap<>();
         keys.put(HotkeyTips.keys("SHIFT", CalcKeys.FAVORITE.getTranslatedKeyMessage()
-            .getString()), on ? "Remove Favorite Recipe" : "Favorite Recipe for this Result");
+            .getString()), Lang.get(on ? "neiaddon.recipe.unfavorite" : "neiaddon.favorites.favorite_for_result"));
         return HotkeyTips.hotkeyLines(keys);
     }
 

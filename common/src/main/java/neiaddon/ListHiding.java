@@ -17,9 +17,9 @@ import mezz.jei.api.ingredients.subtypes.UidContext;
 import mezz.jei.api.runtime.IIngredientFilter;
 import mezz.jei.api.runtime.IIngredientManager;
 import mezz.jei.api.runtime.IJeiRuntime;
+import neiaddon.event.ClientTickEvent;
 import net.minecraft.world.item.ItemStack;
 import neiaddon.event.SubscribeEvent;
-import neiaddon.event.TickEvent;
 
 /**
  * One record of what the addon takes out of JEI's item list. Several features hide entries (the subsets menu, collapsible
@@ -405,8 +405,7 @@ final class ListHiding {
 
     /** A new JEI runtime has every entry again: what was removed is forgotten and the wanted set is applied again. */
     @SubscribeEvent
-    static void onTick(TickEvent.ClientTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) return;
+    static void onTick(ClientTickEvent.Post event) {
         IJeiRuntime rt = Calculator.runtime;
         if (rt != null && rt != runtime && !reasons.isEmpty()) apply();
     }

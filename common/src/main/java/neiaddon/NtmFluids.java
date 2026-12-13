@@ -7,11 +7,11 @@ import mezz.jei.api.helpers.IPlatformFluidHelper;
 import mezz.jei.api.ingredients.IIngredientTypeWithSubtypes;
 import mezz.jei.api.runtime.IIngredientManager;
 import mezz.jei.api.runtime.IJeiRuntime;
+import neiaddon.event.ClientTickEvent;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.material.Fluid;
 import neiaddon.event.SubscribeEvent;
-import neiaddon.event.TickEvent;
 
 /**
  * NTM - Continuum shows every one of its fluids in JEI's item list as an {@code hbm:fluid_icon} item (the droplet). Its
@@ -27,8 +27,7 @@ final class NtmFluids {
     private NtmFluids() {}
 
     @SubscribeEvent
-    static void onTick(TickEvent.ClientTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) return;
+    static void onTick(ClientTickEvent.Post event) {
         IJeiRuntime rt = Calculator.runtime;
         if (rt == seenRuntime) return;
         seenRuntime = rt;

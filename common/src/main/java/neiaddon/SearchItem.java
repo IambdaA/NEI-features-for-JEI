@@ -25,7 +25,7 @@ public final class SearchItem implements SearchQuery.Item {
     private String name, mod, tooltip, tags;
 
     private SearchItem(ItemStack stack, String id) {
-        this.stack = McCompat.copyWithCount(stack, 1);
+        this.stack = stack.copyWithCount(1);
         this.id = id;
     }
 
@@ -44,14 +44,33 @@ public final class SearchItem implements SearchQuery.Item {
 
     @Override
     public boolean test(char prefix, String text, boolean regex) {
-        return SearchQuery.textMatches(switch (prefix) {
-            case '@' -> mod();
-            case '#' -> tooltip();
-            case '$' -> tags();
-            case '&' -> id;
+        int k = switch (prefix) {
+            case '@' -> 1;
+            case '#' -> 2;
+            case '$' -> 3;
+            case '&' -> 4;
+            default -> 0;
+        };
+        String haystack = switch (k) {
+            case 1 -> mod();
+            case 2 -> tooltip();
+            case 3 -> tags();
+            case 4 -> id;
             default -> name();
-        }, text, regex);
+        };
+        if (haystack == null) return false;
+        // the lower case of each text is kept with it (a search asks every item the same terms)
+        String low = lower[k];
+        if (low == null || lowerOf[k] != haystack) {
+            low = haystack.toLowerCase();
+            lower[k] = low;
+            lowerOf[k] = haystack;
+        }
+        return SearchQuery.textMatches(haystack, low, text, regex);
     }
+
+    private final String[] lower = new String[5];
+    private final String[] lowerOf = new String[5];
 
     private String name() {
         if (name == null) name = FluidStacks.name(stack)

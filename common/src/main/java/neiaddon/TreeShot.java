@@ -9,12 +9,12 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.function.Consumer;
+import neiaddon.event.RenderFrameEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import neiaddon.event.SubscribeEvent;
-import neiaddon.event.TickEvent;
 import neiaddon.chain.TreeCamera;
 
 /**
@@ -81,7 +81,7 @@ public final class TreeShot {
         int unitsY = treeHeight + MARGIN * 2;
         long pixels = (long) unitsX * scale * unitsY * scale;
         if (stepX < 16 || stepY < 16 || pixels > MAX_PIXELS || (long) unitsX * scale > 32_000 || (long) unitsY * scale > 32_000) {
-            say("The crafting tree is too large to save as one image (" + unitsX * scale + " x " + unitsY * scale + " pixels). Lower the GUI scale and try again.");
+            say(Lang.get("neiaddon.tree.shot.too_large", unitsX * scale, unitsY * scale));
             return;
         }
         Job j = new Job();
@@ -228,17 +228,16 @@ public final class TreeShot {
     }
 
     @SubscribeEvent
-    static void onFrameDone(TickEvent.RenderTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) return;
+    static void onFrameDone(RenderFrameEvent.Post event) {
         Job j = job;
         if (j == null) return;
         Minecraft mc = Minecraft.getInstance();
         if (McCompat.screen() != j.screen) {
-            cancel(j, "The crafting tree picture was cancelled (screen closed).");
+            cancel(j, Lang.get("neiaddon.tree.shot.cancelled"));
             return;
         }
         if (System.currentTimeMillis() - j.last > TIMEOUT_MS) {
-            cancel(j, "The crafting tree picture timed out.");
+            cancel(j, Lang.get("neiaddon.tree.shot.timed_out"));
             return;
         }
         if (!j.drawn || j.index >= j.columns * j.rows) return;
@@ -250,7 +249,7 @@ public final class TreeShot {
         } catch (ReflectiveOperationException | RuntimeException e) {
             NeiAddon.LOGGER.warn("Crafting tree picture: could not read the frame", e);
             j.pending--;
-            cancel(j, "The crafting tree picture failed (see the log).");
+            cancel(j, Lang.get("neiaddon.tree.shot.failed"));
         }
     }
 
@@ -305,10 +304,10 @@ public final class TreeShot {
         Thread writer = new Thread(() -> {
             try {
                 image.writeToFile(file);
-                say("Saved the crafting tree as screenshots/" + name);
+                say(Lang.get("neiaddon.tree.shot.saved", name));
             } catch (java.io.IOException | RuntimeException e) {
                 NeiAddon.LOGGER.warn("Crafting tree picture: could not write the file", e);
-                say("Could not save the crafting tree picture (see the log).");
+                say(Lang.get("neiaddon.tree.shot.save_failed"));
             } finally {
                 image.close();
             }

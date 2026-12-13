@@ -374,6 +374,8 @@ public final class Bookmarks {
     public static final List<Page> pages = new ArrayList<>();
     public static int activePage;
     private static boolean loaded;
+    /** The loaded file had lines (or bytes) that did not read: copy it aside before the first save writes over it. */
+    private static boolean keepAside;
     /** Set once a load has logged a bookmark NBT column that does not read (one warning per load). */
     private static boolean badTagWarned;
     private static final Map<Page, Map<Integer, ChainDetails>> chainCache = new IdentityHashMap<>();
@@ -384,11 +386,20 @@ public final class Bookmarks {
 
     private static Path file() {
         String key = AddonConfig.BM_WORLD_SPECIFIC.get() ? McCompat.worldKey() : null;
+        // asked several times a frame: the path is only built again when the world key changes
+        Path last = lastFile;
+        if (last != null && java.util.Objects.equals(key, lastFileKey)) return last;
         String name = key == null ? "bookmarks.txt" : "bookmarks-" + key.replaceAll("[^A-Za-z0-9._-]", "_") + ".txt";
-        return Platform.get().configDir()
+        Path file = Platform.get().configDir()
             .resolve("neiaddon")
             .resolve(name);
+        lastFileKey = key;
+        lastFile = file;
+        return file;
     }
+
+    private static String lastFileKey;
+    private static Path lastFile;
 
     private static String clean(String s) {
         return s.replace('\t', ' ')
@@ -399,6 +410,7 @@ public final class Bookmarks {
     public static void ensureLoaded() {
         Path file = file();
         if (loaded && file.equals(loadedFile)) return;
+        flushSoon(); // a pending change belongs to the list loaded so far
         if (loaded) {
             // another world (or the setting changed): start from that list
             pages.clear();
@@ -409,26 +421,38 @@ public final class Bookmarks {
         loaded = true;
         loadedFile = file;
         badTagWarned = false;
-        try {
-            if (Files.exists(file)) {
-                Page current = null;
-                int legacyGroup = 0;
-                int currentGroup = NO_GROUP;
-                for (String line : Files.readAllLines(file)) {
+        keepAside = false;
+        if (Files.exists(file)) {
+            List<String> lines;
+            try {
+                lines = SafeFiles.readLines(file);
+            } catch (IOException | RuntimeException e) {
+                NeiAddon.LOGGER.warn("Could not read bookmarks; {} is not saved over until it is copied aside", file, e);
+                lines = List.of();
+                keepAside = true;
+            }
+            Page current = null;
+            int legacyGroup = 0;
+            int currentGroup = NO_GROUP;
+            int skipped = 0;
+            for (int n = 0; n < lines.size(); n++) {
+                String line = lines.get(n);
+                try {
+                    if (SafeFiles.damaged(line)) throw new IllegalArgumentException("bytes that are not UTF-8");
                     String[] p = line.split("\t", -1);
                     if (p.length >= 1 && p[0].equals("page")) {
                         current = new Page();
                         pages.add(current);
                         currentGroup = NO_GROUP;
                     } else if (p.length >= 4 && p[0].equals("meta") && current != null) {
-                        GroupMeta m = current.meta(Integer.parseInt(p[1]));
+                        GroupMeta m = current.meta(Integer.parseInt(p[1].trim()));
                         m.collapsed = Boolean.parseBoolean(p[2]);
                         m.chain = Boolean.parseBoolean(p[3]);
                         if (p.length >= 5) m.todo = Boolean.parseBoolean(p[4]);
                         if (p.length >= 6) readRecipes(m, p[5]);
                         if (p.length >= 7) m.crafting = Boolean.parseBoolean(p[6]);
                     } else if (p.length >= 4 && p[0].equals("item") && current != null) {
-                        readItem(current, p, Integer.parseInt(p[3]));
+                        readItem(current, p, Integer.parseInt(p[3].trim()));
                     } else if (p.length >= 3 && p[0].equals("group")) {
                         // version 1 file: one group per "group" line
                         if (current == null) {
@@ -440,10 +464,13 @@ public final class Bookmarks {
                     } else if (p.length >= 3 && p[0].equals("item") && current != null) {
                         readItem(current, p, currentGroup);
                     }
+                } catch (RuntimeException e) {
+                    // one bad line costs that line only; the file is copied aside before the next save drops it
+                    if (skipped++ == 0) NeiAddon.LOGGER.warn("Skipped bookmark line {} of {}: {}", n + 1, file, e.toString());
+                    keepAside = true;
                 }
             }
-        } catch (IOException | RuntimeException e) {
-            NeiAddon.LOGGER.warn("Could not read bookmarks", e);
+            if (skipped > 1) NeiAddon.LOGGER.warn("Skipped {} bookmark lines of {} in all", skipped, file);
         }
         if (pages.isEmpty()) pages.add(new Page());
         for (Page p : pages) p.normalize();
@@ -547,7 +574,26 @@ public final class Bookmarks {
         }
     }
 
+    /**
+     * {@link #save} at the end of this client tick: for changes that come many at a time (a wheel flick changes an
+     * amount once per notch), so the file is written once instead of once per notch. The chain maths sees the change at
+     * once; {@link #flushSoon} (every client tick, before another world's list is loaded, and from {@link #save})
+     * writes it.
+     */
+    public static void saveSoon() {
+        chainCache.clear();
+        savePending = true;
+    }
+
+    /** Writes a {@link #saveSoon} change, if there is one. */
+    public static void flushSoon() {
+        if (savePending) save();
+    }
+
+    private static boolean savePending;
+
     public static void save() {
+        savePending = false;
         chainCache.clear();
         Path file = loadedFile != null ? loadedFile : file();
         List<String> lines = new ArrayList<>();
@@ -558,10 +604,16 @@ public final class Bookmarks {
             for (Entry e : page.entries) lines.add(line(e));
             for (Entry e : page.ghosts) lines.add(line(e));
         }
+        if (keepAside && file.equals(loadedFile)) {
+            if (!SafeFiles.keepAside(file)) {
+                NeiAddon.LOGGER.warn("Bookmarks not saved: {} did not read cleanly and could not be copied aside", file);
+                return;
+            }
+            keepAside = false;
+        }
         try {
-            Files.createDirectories(file.getParent());
-            Files.write(file, lines);
-        } catch (IOException ex) {
+            SafeFiles.writeLines(file, lines);
+        } catch (IOException | RuntimeException ex) {
             NeiAddon.LOGGER.warn("Could not save bookmarks", ex);
         }
     }
@@ -1524,7 +1576,7 @@ public final class Bookmarks {
             }
         }
         setRecipeMultiplier(page, recipeId, groupId, multiplier);
-        save();
+        saveSoon();
     }
 
     /** NEI's shiftItemAmount for a plain item. */
@@ -1532,7 +1584,7 @@ public final class Bookmarks {
         // a bee (see Bees) stands for exactly one of itself: its amount is never changed
         if (entry.isBee()) return;
         entry.amount = shiftMultiplier(entry.amount, shift, 1);
-        save();
+        saveSoon();
     }
 
     /**
@@ -1555,7 +1607,7 @@ public final class Bookmarks {
                     e.amount = plannedAmount(e.chanced, e.factor, multipliers.get(e.recipeId));
                 }
             }
-            save();
+            saveSoon();
             return;
         }
         List<Entry> items = new ArrayList<>();
@@ -1571,7 +1623,7 @@ public final class Bookmarks {
         for (Entry e : items) {
             e.amount = Math.max(1, e.amount / gcd * factor);
         }
-        save();
+        saveSoon();
     }
 
     private static long gcd(long a, long b) {
