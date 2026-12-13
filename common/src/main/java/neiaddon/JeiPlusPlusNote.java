@@ -1,5 +1,6 @@
 package neiaddon;
 
+import neiaddon.event.ClientTickEvent;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.ClickEvent;
@@ -7,7 +8,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import neiaddon.event.SubscribeEvent;
-import neiaddon.event.ClientTickEvent;
 import neiaddon.platform.Platform;
 
 /**
@@ -46,18 +46,15 @@ public final class JeiPlusPlusNote {
     }
 
     private static Component message() {
-        MutableComponent hide = Component.literal("[Don't show again]")
+        MutableComponent hide = Lang.text("neiaddon.notes.jeipp_hide")
             .withStyle(style -> style.withColor(ChatFormatting.GRAY)
                 .withUnderlined(true)
                 .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + COMMAND))
                 .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
-                    Component.literal("Also in NEI Features Options > Bookmarks Panel"))));
-        return Component.literal("[NEI Features] ")
+                    Lang.text("neiaddon.notes.jeipp_hide_hover"))));
+        return Component.literal(Lang.get("neiaddon.common.prefix") + " ")
             .withStyle(ChatFormatting.GOLD)
-            .append(Component.literal("JEI++ is installed. It changes JEI's bookmarks and recipe buttons in ways that clash with "
-                + "NEI Features (buttons on top of each other in the recipe screen, bookmarks landing in JEI's own list). "
-                + "NEI Features already has bookmarks, recipe trees and crafting of its own, so removing or disabling "
-                + "JEI++ is recommended. ")
+            .append(Component.literal(Lang.get("neiaddon.notes.jeipp"))
                 .withStyle(ChatFormatting.YELLOW))
             .append(hide);
     }
@@ -68,7 +65,7 @@ public final class JeiPlusPlusNote {
         AddonConfig.WARN_JEI_PLUS_PLUS.save();
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) {
-            mc.player.sendSystemMessage(Component.literal("[NEI Features] The JEI++ message will not be shown again.")
+            mc.player.sendSystemMessage(Component.literal(Lang.get("neiaddon.common.prefix") + " " + Lang.get("neiaddon.notes.jeipp_off"))
                 .withStyle(ChatFormatting.GRAY));
         }
     }

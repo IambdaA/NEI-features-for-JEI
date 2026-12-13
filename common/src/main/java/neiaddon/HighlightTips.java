@@ -22,7 +22,7 @@ import org.apache.commons.lang3.StringUtils;
 /**
  * NEI's "highlight tips" ({@code HUDRenderer}): a tooltip-style box naming the BLOCK under the crosshair, with its
  * item. Off by default, toggled with Numpad 0, hidden while the player list key is held. Position is
- * {@code hudX}/{@code hudY} (0..10000, NEI defaults 5000/100); a screen to drag it is bound to a key in Controls.
+ * {@code hudX}/{@code hudY} (0..10000, defaults 0/100, left of Jade); a screen to drag it is bound to a key in Controls.
  */
 public final class HighlightTips implements LayeredDraw.Layer {
 
@@ -46,6 +46,8 @@ public final class HighlightTips implements LayeredDraw.Layer {
         // NEI: only without a screen, in a world, while the player list key is not held, and only for blocks
         if (!AddonConfig.HUD_ENABLED.get() || mc.level == null || mc.player == null) return;
         if (McCompat.screen() != null || mc.options.keyPlayerList.isDown()) return;
+        // F1 hides the HUD (#63)
+        if (mc.options.hideGui) return;
         if (!(mc.hitResult instanceof BlockHitResult block) || block.getType() != HitResult.Type.BLOCK) return;
 
         BlockPos pos = block.getBlockPos();

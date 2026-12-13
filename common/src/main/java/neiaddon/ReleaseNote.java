@@ -1,5 +1,6 @@
 package neiaddon;
 
+import neiaddon.event.ClientTickEvent;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.ClickEvent;
@@ -7,7 +8,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import neiaddon.event.SubscribeEvent;
-import neiaddon.event.ClientTickEvent;
 
 /**
  * A chat message on joining a world: it asks players to report anything that works differently from NEI on GitHub. Shown
@@ -48,19 +48,29 @@ public final class ReleaseNote {
                 .withUnderlined(true)
                 .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, URL))
                 .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal(URL))));
-        MutableComponent hide = Component.literal("[Turn off this message]")
+        MutableComponent hide = Lang.text("neiaddon.notes.turn_off")
             .withStyle(style -> style.withColor(ChatFormatting.GRAY)
                 .withUnderlined(true)
                 .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + COMMAND))
-                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Turns off Release Note in Chat (NEI Features Options > Inventory)"))));
-        return Component.literal("[NEI Features] ")
+                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Lang.text("neiaddon.notes.release_turn_off_hover"))));
+        return Component.literal(Lang.get("neiaddon.common.prefix") + " ")
             .withStyle(ChatFormatting.GOLD)
-            .append(Component.literal("If you notice any inconsistencies with actual NEI features please report them on ")
-                .withStyle(ChatFormatting.YELLOW))
-            .append(github)
-            .append(Component.literal(". ")
-                .withStyle(ChatFormatting.YELLOW))
+            .append(withLink("neiaddon.notes.release", github, ChatFormatting.YELLOW))
             .append(hide);
+    }
+
+    /**
+     * The text of {@code key} (one {@code %s} where the link goes) as a coloured component with {@code link} put in at
+     * that place, so a translation can move the link.
+     */
+    static MutableComponent withLink(String key, Component link, ChatFormatting color) {
+        String mark = "\u0001";
+        String text = Lang.get(key, mark);
+        int at = text.indexOf(mark);
+        if (at < 0) return Component.literal(text).withStyle(color);
+        return Component.literal(text.substring(0, at)).withStyle(color)
+            .append(link)
+            .append(Component.literal(text.substring(at + mark.length())).withStyle(color));
     }
 
     /** The "turn off" link was clicked. */
@@ -69,8 +79,7 @@ public final class ReleaseNote {
         AddonConfig.RELEASE_NOTE.save();
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) {
-            mc.player.sendSystemMessage(Component.literal("[NEI Features] The release note is turned off "
-                + "(NEI Features Options > Inventory > Release Note in Chat turns it back on).")
+            mc.player.sendSystemMessage(Component.literal(Lang.get("neiaddon.common.prefix") + " " + Lang.get("neiaddon.notes.release_off"))
                 .withStyle(ChatFormatting.GRAY));
         }
     }

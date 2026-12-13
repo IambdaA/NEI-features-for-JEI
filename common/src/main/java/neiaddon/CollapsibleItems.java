@@ -23,6 +23,7 @@ import mezz.jei.api.ingredients.ITypedIngredient;
 import mezz.jei.api.ingredients.subtypes.UidContext;
 import mezz.jei.api.runtime.IIngredientManager;
 import mezz.jei.api.runtime.IJeiRuntime;
+import neiaddon.event.ClientTickEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -30,7 +31,6 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import neiaddon.event.ClientTickEvent;
 import neiaddon.event.EventPriority;
 import neiaddon.event.ItemTooltipEvent;
 import neiaddon.event.ScreenEvent;
@@ -343,6 +343,8 @@ public final class CollapsibleItems {
                     for (Object ingredient : rt.getIngredientFilter()
                         .getFilteredIngredients(type)) {
                         searchTotal++;
+                        // only group members can match a group's key: skip the uid of every other item (most of the list)
+                        if (ingredient instanceof ItemStack s && !byItem.containsKey(s.getItem())) continue;
                         String uid = uniqueId(helper, ingredient);
                         if (uid == null) continue;
                         String key = prefix + uid;
@@ -465,7 +467,7 @@ public final class CollapsibleItems {
 
     @SubscribeEvent(priority = EventPriority.HIGH)
     static void onMousePressed(ScreenEvent.MouseButtonPressed.Pre event) {
-        if (!enabled() || failed || found.isEmpty() || event.getButton() != 0 || !net.minecraft.client.gui.screens.Screen.hasAltDown()) return;
+        if (!enabled() || failed || found.isEmpty() || event.getButton() != 0 || !McCompat.alt()) return;
         Optional<ItemStack> stack = hoveredInList();
         if (stack.isEmpty()) return;
         Found f = groupOf(stack.get());
@@ -488,16 +490,18 @@ public final class CollapsibleItems {
         if (f == null) return;
         String line;
         if (f.expandedBySearch) {
-            line = "§8" + f.name + " (" + f.members.size() + ") - shown open, your search matches this whole group";
+            line = "§8" + Lang.get("neiaddon.collapsible.shown_open", f.name, f.members.size());
         } else {
-            line = "§8" + f.name + " (" + f.members.size() + "), Alt+click: " + (f.open ? "close" : "open");
-            if (searching && !f.open && filterApiFailed) line += " - members stay shown while you search";
+            String key = f.open ? "neiaddon.collapsible.alt_click_close"
+                : searching && filterApiFailed ? "neiaddon.collapsible.alt_click_open_searching"
+                : "neiaddon.collapsible.alt_click_open";
+            line = "§8" + Lang.get(key, f.name, f.members.size());
         }
         event.getToolTip()
             .add(Component.literal(line));
     }
 
-    private static Field gridField, rendererField, slotsField, elementField, areaField;
+    private static Field contentsField, gridField, rendererField, slotsField, elementField, areaField;
     private static boolean markerFailed;
 
     /** "+" on a closed group's entry in JEI's list, "-" on an open group's first item. */
@@ -507,8 +511,8 @@ public final class CollapsibleItems {
             .isListDisplayed()) return;
         try {
             Object overlay = Calculator.runtime.getIngredientListOverlay();
-            Object contents = JeiAreas.field(overlay.getClass(), "contents")
-                .get(overlay);
+            if (contentsField == null) contentsField = JeiAreas.field(overlay.getClass(), "contents");
+            Object contents = contentsField.get(overlay);
             if (gridField == null) gridField = JeiAreas.field(contents.getClass(), "ingredientGrid");
             Object grid = gridField.get(contents);
             if (rendererField == null) rendererField = JeiAreas.field(grid.getClass(), "ingredientListRenderer");
@@ -516,6 +520,7 @@ public final class CollapsibleItems {
             if (slotsField == null) slotsField = JeiAreas.field(renderer.getClass(), "slots");
             Font font = Minecraft.getInstance().font;
             GuiGraphics g = event.getGuiGraphics();
+            Pose.front(g);
             Pose pose = Pose.of(g);
             pose.pushMatrix();
             pose.identity();

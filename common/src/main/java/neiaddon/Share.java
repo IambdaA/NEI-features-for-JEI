@@ -1,5 +1,7 @@
 package neiaddon;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -111,10 +113,28 @@ public final class Share {
                     }));
     }
 
+    /** When each player last shared a link ({@link System#currentTimeMillis}), for the server's cooldown. */
+    private static final Map<UUID, Long> LAST_SHARE = new HashMap<>();
+
     /** NEIServerUtils.sendChatItemLink. */
     public static void broadcast(ServerPlayer sender, String payload) {
+        if (!ServerConfig.chatLinks()) {
+            sender.sendSystemMessage(Component.empty().append(Lang.sent("neiaddon.share.links_off")).withStyle(ChatFormatting.GRAY));
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long cooldown = ServerConfig.chatLinkCooldownMillis();
+        synchronized (LAST_SHARE) {
+            if (LAST_SHARE.size() > 256) LAST_SHARE.values().removeIf(t -> now - t > 3_600_000L || t > now);
+            Long last = LAST_SHARE.get(sender.getUUID());
+            if (cooldown > 0 && last != null && now >= last && now - last < cooldown) {
+                long wait = (cooldown - (now - last) + 999) / 1000;
+                sender.sendSystemMessage(Component.empty().append(Lang.sent("neiaddon.share.wait", wait)).withStyle(ChatFormatting.GRAY));
+                return;
+            }
+        }
         if (payload == null || payload.length() > MAX_LENGTH || !payload.startsWith("share\t")) {
-            sender.sendSystemMessage(Component.literal("Invalid bookmark payload"));
+            sender.sendSystemMessage(Lang.sent("neiaddon.share.invalid_payload"));
             return;
         }
         String id = UUID.randomUUID()
@@ -137,13 +157,14 @@ public final class Share {
             }
         }
         if (clickable == null) {
-            clickable = Component.literal("[Bookmark " + (kind.equals("group") ? "Group" : kind.equals("recipe") ? "Recipe" : "Item") + "]");
+            clickable = Component.empty().append(Lang.sent(kind.equals("group") ? "neiaddon.share.link_group" : kind.equals("recipe") ? "neiaddon.share.link_recipe" : "neiaddon.share.link_item"));
         }
         clickable.withStyle(style -> style.withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + COMMAND + " " + id)));
         NeiAddon.LOGGER.info("Sharing a {} link from {} as {} ({} characters)", kind, sender.getName().getString(), id, payload.length());
         Component message = Component.literal("<")
             .append(sender.getDisplayName())
-            .append("> §6Click to add bookmark: ")
+            .append("> ")
+            .append(Component.empty().append(Lang.sent("neiaddon.share.click_to_add")).withStyle(ChatFormatting.GOLD))
             .append(clickable);
 
         MinecraftServer server = sender.level()

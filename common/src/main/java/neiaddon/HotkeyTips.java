@@ -32,7 +32,36 @@ public final class HotkeyTips {
         return McCompat.alt();
     }
 
-    public static final String HOLD_ALT = "§7Hold §6ALT§7 for hotkeys";
+    public static String holdAlt() {
+        return Lang.get("neiaddon.hotkeys.hold_alt");
+    }
+
+    /** The text of a hotkey line's message: a lang key (this class's own lines) or text already translated. */
+    static String message(String m) {
+        return m.startsWith("neiaddon.") ? Lang.get(m) : m;
+    }
+
+    /** {@link #keys} in the player's language: the mouse and modifier words go through the lang file. */
+    static String keyName(String keys) {
+        if (keys.indexOf(' ') < 0) return token(keys);
+        String[] parts = keys.split(" \\+ ");
+        for (int i = 0; i < parts.length; i++) parts[i] = token(parts[i]);
+        return String.join(" + ", parts);
+    }
+
+    private static String token(String t) {
+        return switch (t) {
+            case "LMB" -> Lang.get("neiaddon.hotkeys.key.lmb");
+            case "RMB" -> Lang.get("neiaddon.hotkeys.key.rmb");
+            case "CTRL" -> Lang.get("neiaddon.hotkeys.key.ctrl");
+            case "SHIFT" -> Lang.get("neiaddon.hotkeys.key.shift");
+            case "ALT" -> Lang.get("neiaddon.hotkeys.key.alt");
+            case "Scroll" -> Lang.get("neiaddon.hotkeys.key.scroll");
+            case "Drag" -> Lang.get("neiaddon.hotkeys.key.drag");
+            case "Double LMB" -> Lang.get("neiaddon.hotkeys.key.double_lmb");
+            default -> t;
+        };
+    }
 
     /** Key names like NEI's KeyManager.getKeyName: modifiers first, joined with " + ". */
     public static String keys(String... parts) {
@@ -73,15 +102,27 @@ public final class HotkeyTips {
         });
         List<String> out = new ArrayList<>();
         for (Map.Entry<String, List<String>> e : sorted) {
-            out.add("§6" + String.join("§8 / §6", e.getValue()) + "§8 - §7" + e.getKey());
+            List<String> names = new ArrayList<>(e.getValue().size());
+            for (String k : e.getValue()) names.add(keyName(k));
+            out.add("§6" + String.join("§8 / §6", names) + "§8 - §7" + message(e.getKey()));
         }
         return out;
+    }
+
+    /**
+     * {@link #hotkeyLines(Map)} for a key list that is never empty, built only while Alt shows it: tooltips are drawn
+     * every frame, and without Alt only the hint is shown.
+     */
+    public static List<String> hotkeyLinesOf(java.util.function.Supplier<Map<String, String>> keys) {
+        if (!AddonConfig.SHOW_HOTKEYS.get()) return List.of();
+        if (!altDown()) return AddonConfig.HOTKEYS_HELP.get() ? List.of(holdAlt()) : List.of();
+        return hotkeyLines(keys.get());
     }
 
     /** The lines to put right after the name: the hint, or the formatted list while Alt is held. */
     public static List<String> hotkeyLines(Map<String, String> hotkeys) {
         if (hotkeys.isEmpty() || !AddonConfig.SHOW_HOTKEYS.get() || !altDown() && !AddonConfig.HOTKEYS_HELP.get()) return List.of();
-        return altDown() ? fitList(format(hotkeys)) : List.of(HOLD_ALT);
+        return altDown() ? fitList(format(hotkeys)) : List.of(holdAlt());
     }
 
     /** Lines of the tooltip besides the Alt list (the name, the mod name and a few more). */
@@ -138,30 +179,30 @@ public final class HotkeyTips {
         boolean emi = EmiCompat.installed();
         boolean addKeyOurs = !emi || EmiCompat.isRecipeScreen(McCompat.screen())
             || BookmarkPanel.supports(McCompat.screen()) && !BookmarkPanel.isHidden();
-        if (addKeyOurs) k.put(addKey(), "Add Bookmark");
-        k.put(keys("CTRL", addKey()), "Add Bookmark with Count");
+        if (addKeyOurs) k.put(addKey(), "neiaddon.hotkeys.add_bookmark");
+        k.put(keys("CTRL", addKey()), "neiaddon.hotkeys.add_bookmark_count");
         if (RecipeHearts.hasFavorite(stack)) {
-            k.put(keys("CTRL", "SHIFT", addKey()), "Add Bookmark with Recipe & Count");
-            k.put(keys("SHIFT", addKey()), "Add Bookmark with Recipe");
+            k.put(keys("CTRL", "SHIFT", addKey()), "neiaddon.hotkeys.add_bookmark_recipe_count");
+            k.put(keys("SHIFT", addKey()), "neiaddon.hotkeys.add_bookmark_recipe");
             k.put(keys("SHIFT", CalcKeys.FAVORITE.getTranslatedKeyMessage()
-                .getString()), "Save Recipe Tree");
+                .getString()), "neiaddon.hotkeys.save_recipe_tree");
             craftKeys(k);
-            k.put(keys("CTRL", "SHIFT", chatKey()), "Send Recipe to Chat");
+            k.put(keys("CTRL", "SHIFT", chatKey()), "neiaddon.hotkeys.send_recipe");
         } else if (!addKeyOurs) {
             // EMI's favorite key needs A alone, so Shift + A still reaches the addon; with no favorite recipe it makes a
             // plain bookmark
-            k.put(keys("SHIFT", addKey()), "Add Bookmark");
+            k.put(keys("SHIFT", addKey()), "neiaddon.hotkeys.add_bookmark");
         }
         recipeAndCopyKeys(k);
-        if (CollapsibleItems.inGroup(stack)) k.put(keys("ALT", "LMB"), "Open/Close Item Group");
+        if (CollapsibleItems.inGroup(stack)) k.put(keys("ALT", "LMB"), "neiaddon.hotkeys.toggle_group");
         if (Pull.available()) k.put(CalcKeys.PULL.getTranslatedKeyMessage()
-            .getString(), "Pull Items");
+            .getString(), "neiaddon.hotkeys.pull_items");
         // under EMI the Ctrl give only works on EMI's own list, not on the inventory slots EMI also reports
         if (!emi || !JeiGive.emiSidebarStackUnderMouse()
             .isEmpty()) cheatClicks(k);
-        if (k.get("LMB") != null && k.get("LMB").startsWith("Give")) {
-            k.put(keys("SHIFT", "LMB"), "Recipe to make this item");
-            k.put(keys("SHIFT", "RMB"), "Recipes that use this item");
+        if (k.get("LMB") != null && k.get("LMB").equals("neiaddon.hotkeys.give_items")) {
+            k.put(keys("SHIFT", "LMB"), "neiaddon.hotkeys.recipe_make_item");
+            k.put(keys("SHIFT", "RMB"), "neiaddon.hotkeys.recipe_uses_item");
         }
         return k;
     }
@@ -174,19 +215,20 @@ public final class HotkeyTips {
         Map<String, String> k = ingredientListKeys(carrier);
         k.values()
             .removeIf(
-                v -> v.startsWith("Give") || v.equals("Pull Items") || v.equals("Open/Close Item Group") || v.equals("Copy Item Tags")
+                v -> v.equals("neiaddon.hotkeys.give_items") || v.equals("neiaddon.hotkeys.give_one") || v.equals("neiaddon.hotkeys.pull_items") || v.equals("neiaddon.hotkeys.toggle_group")
+                    || v.equals("neiaddon.hotkeys.copy_item_tags")
                     // these keys read an item stack under the mouse, and a chemical in JEI's list has none
-                    || v.equals("Send Item to Chat") || v.equals("Add Bookmark with Recipe & Count")
-                    || v.equals("Add Bookmark with Recipe") || v.equals("Save Recipe Tree") || v.equals("Send Recipe to Chat")
-                    || v.startsWith("Craft"));
+                    || v.equals("neiaddon.hotkeys.send_item") || v.equals("neiaddon.hotkeys.add_bookmark_recipe_count")
+                    || v.equals("neiaddon.hotkeys.add_bookmark_recipe") || v.equals("neiaddon.hotkeys.save_recipe_tree") || v.equals("neiaddon.hotkeys.send_recipe")
+                    || v.equals("neiaddon.hotkeys.craft_again") || v.equals("neiaddon.hotkeys.craft_missing"));
         k.remove("SHIFT + LMB");
         k.remove("SHIFT + RMB");
-        k.put("LMB", "Recipes to make this");
-        k.put("RMB", "Recipes that use this");
-        k.replaceAll((key, v) -> v.replace("Recipe to make this item", "Recipes to make this")
-            .replace("Recipes that use this item", "Recipes that use this")
-            .replace("Copy Item Name", "Copy Name")
-            .replace("Copy Item ID", "Copy ID"));
+        k.put("LMB", "neiaddon.hotkeys.recipe_make");
+        k.put("RMB", "neiaddon.hotkeys.recipe_uses");
+        k.replaceAll((key, v) -> v.equals("neiaddon.hotkeys.recipe_make_item") ? "neiaddon.hotkeys.recipe_make"
+            : v.equals("neiaddon.hotkeys.recipe_uses_item") ? "neiaddon.hotkeys.recipe_uses"
+            : v.equals("neiaddon.hotkeys.copy_item_name") ? "neiaddon.hotkeys.copy_name"
+            : v.equals("neiaddon.hotkeys.copy_item_id") ? "neiaddon.hotkeys.copy_id" : v);
         return k;
     }
 
@@ -199,13 +241,13 @@ public final class HotkeyTips {
     private static void cheatClicks(Map<String, String> k) {
         if (EmiCompat.installed()) {
             if (!JeiGive.cheatingForClicks() || RecipeHearts.isRecipesScreen(McCompat.screen())) return;
-            k.put(keys("CTRL", "LMB"), "Give Items");
-            k.put(keys("CTRL", "RMB"), "Give One Item");
+            k.put(keys("CTRL", "LMB"), "neiaddon.hotkeys.give_items");
+            k.put(keys("CTRL", "RMB"), "neiaddon.hotkeys.give_one");
             return;
         }
         if (!JeiGive.cheating() || RecipeHearts.isRecipesScreen(McCompat.screen())) return;
-        k.put("LMB", "Give Items");
-        k.put("RMB", "Give One Item");
+        k.put("LMB", "neiaddon.hotkeys.give_items");
+        k.put("RMB", "neiaddon.hotkeys.give_one");
     }
 
     /** NEI's autocrafting keys; only offered while a crafting grid is open. */
@@ -213,8 +255,8 @@ public final class HotkeyTips {
         if (!AutoCraft.available()) return;
         String craft = CalcKeys.CRAFT.getTranslatedKeyMessage()
             .getString();
-        k.put(keys("CTRL", "SHIFT", craft), "Craft Items Again");
-        k.put(keys("SHIFT", craft), "Craft Missing Items");
+        k.put(keys("CTRL", "SHIFT", craft), "neiaddon.hotkeys.craft_again");
+        k.put(keys("SHIFT", craft), "neiaddon.hotkeys.craft_missing");
     }
 
     /** NEI's pull items keys; only offered while a chest is open. */
@@ -222,22 +264,22 @@ public final class HotkeyTips {
         if (!Pull.available()) return;
         String pull = CalcKeys.PULL.getTranslatedKeyMessage()
             .getString();
-        k.put(pull, "Pull all Items");
-        k.put(keys("SHIFT", pull), "Pull missing Items");
+        k.put(pull, "neiaddon.hotkeys.pull_all");
+        k.put(keys("SHIFT", pull), "neiaddon.hotkeys.pull_missing");
     }
 
     /** The keys every item has: recipes (JEI does these) and the copy keys. */
     public static void recipeAndCopyKeys(Map<String, String> k) {
         String recipe = CalcKeys.showRecipeName();
         String uses = CalcKeys.showUsesName();
-        if (recipe != null) k.put(recipe, "Recipe to make this item");
-        if (uses != null) k.put(uses, "Recipes that use this item");
-        k.put("LMB", "Recipe to make this item");
-        k.put("RMB", "Recipes that use this item");
-        k.put(keys("CTRL", "C"), "Copy Item Name");
-        k.put(keys("CTRL", "D"), "Copy Item Tags");
-        k.put(keys("CTRL", "X"), "Copy Item ID");
-        k.put(keys("CTRL", chatKey()), "Send Item to Chat");
+        if (recipe != null) k.put(recipe, "neiaddon.hotkeys.recipe_make_item");
+        if (uses != null) k.put(uses, "neiaddon.hotkeys.recipe_uses_item");
+        k.put("LMB", "neiaddon.hotkeys.recipe_make_item");
+        k.put("RMB", "neiaddon.hotkeys.recipe_uses_item");
+        k.put(keys("CTRL", "C"), "neiaddon.hotkeys.copy_item_name");
+        k.put(keys("CTRL", "D"), "neiaddon.hotkeys.copy_item_tags");
+        k.put(keys("CTRL", "X"), "neiaddon.hotkeys.copy_item_id");
+        k.put(keys("CTRL", chatKey()), "neiaddon.hotkeys.send_item");
     }
 
     /** Keys that work on an item of the bookmark panel (NEI's BookmarkPanel.handleHotkeys + ShortcutInputHandler). */
@@ -246,33 +288,33 @@ public final class HotkeyTips {
         Map<String, String> k = new HashMap<>();
         String add = addKey();
         if (!entry.isRecipe()) {
-            k.put(add, "Remove Item");
+            k.put(add, "neiaddon.hotkeys.remove_item");
         } else {
             boolean onlyResult = entry.type == ChainItem.Type.RESULT && page.entries.stream()
                 .noneMatch(m -> m != entry && m.type == ChainItem.Type.RESULT && m.sameRecipe(entry.recipeId, entry.groupId));
-            k.put(add, onlyResult ? "Remove Recipe" : "Remove Item");
-            if (!onlyResult) k.put(keys("SHIFT", add), "Remove Recipe");
+            k.put(add, onlyResult ? "neiaddon.hotkeys.remove_recipe" : "neiaddon.hotkeys.remove_item");
+            if (!onlyResult) k.put(keys("SHIFT", add), "neiaddon.hotkeys.remove_recipe");
         }
-        k.put(keys("CTRL", "Scroll"), "Change Quantity");
-        k.put(keys("CTRL", "ALT", "Scroll"), "Change Quantity with Multiplier");
-        k.put(keys("SHIFT", "LMB", "Drag"), "Move Position");
+        k.put(keys("CTRL", "Scroll"), "neiaddon.hotkeys.change_quantity");
+        k.put(keys("CTRL", "ALT", "Scroll"), "neiaddon.hotkeys.change_quantity_multiplier");
+        k.put(keys("SHIFT", "LMB", "Drag"), "neiaddon.hotkeys.move_position");
         // NEI: a collapsed group expands again, a slot of a crafting chain collapses/expands its recipe
-        if (collapsed || crafting) k.put(keys("ALT", "LMB"), "Toggle Collapse/Expand");
+        if (collapsed || crafting) k.put(keys("ALT", "LMB"), "neiaddon.hotkeys.toggle_collapse");
         pullKeys(k);
-        if (editable && Bookmarks.hasOptions(entry)) k.put(keys("SHIFT", "Scroll"), "Change Item");
+        if (editable && Bookmarks.hasOptions(entry)) k.put(keys("SHIFT", "Scroll"), "neiaddon.hotkeys.change_item");
         if (entry.isRecipe() && entry.type != ChainItem.Type.INGREDIENT) craftKeys(k);
-        if (entry.type == ChainItem.Type.RESULT) k.put(keys("CTRL", "SHIFT", chatKey()), "Send Recipe to Chat");
+        if (entry.type == ChainItem.Type.RESULT) k.put(keys("CTRL", "SHIFT", chatKey()), "neiaddon.hotkeys.send_recipe");
         recipeAndCopyKeys(k);
         if (bookmarkedRecipe) {
             // the bookmark's own recipe opens first (left click and JEI's show-recipes key)
             String recipe = CalcKeys.showRecipeName();
-            if (recipe != null) k.put(recipe, "Show the Bookmarked Recipe");
-            k.put("LMB", "Show the Bookmarked Recipe");
+            if (recipe != null) k.put(recipe, "neiaddon.hotkeys.show_bookmarked_recipe");
+            k.put("LMB", "neiaddon.hotkeys.show_bookmarked_recipe");
         }
         k.remove("SHIFT + LMB");
         cheatClicks(k);
         // Shift + click on a bookmark drags it, it never shows recipes
-        k.put(keys("SHIFT", "LMB", "Drag"), "Move Position");
+        k.put(keys("SHIFT", "LMB", "Drag"), "neiaddon.hotkeys.move_position");
         return k;
     }
 
@@ -331,8 +373,9 @@ public final class HotkeyTips {
             .getItem() != stack.getItem()) return;
         List<Component> tip = event.getToolTip();
         if (tip.isEmpty()) return;
-        // right after the name: the hint, or the whole list while Alt is held
+        // right after the name: the hint, or the whole list while Alt is held. The key list (never empty: every item has
+        // the recipe and copy keys) is only built when it is shown; this runs every frame an item is hovered.
         int at = 1;
-        for (String line : hotkeyLines(ingredientListKeys(stack))) tip.add(at++, Component.literal(line));
+        for (String line : hotkeyLinesOf(() -> ingredientListKeys(stack))) tip.add(at++, Component.literal(line));
     }
 }

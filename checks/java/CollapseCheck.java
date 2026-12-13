@@ -10,10 +10,7 @@ import neiaddon.chain.ChainItem.Type;
 /**
  * Collapsed recipes (NEI's collapsedRecipes / recipeRelations) without Minecraft.
  *
- * <pre>
- * javac -d /tmp/ccheck common/src/main/java/neiaddon/chain/*.java tools/CollapseCheck.java
- * java -cp /tmp/ccheck CollapseCheck
- * </pre>
+ * Run by the build in every tree (shared/gradle/checks.gradle; on its own: ./gradlew neiChecks).
  */
 public class CollapseCheck {
 
@@ -74,6 +71,19 @@ public class CollapseCheck {
             if (c.item.item.equals("stick")) check("2 of the 4 sticks are left over", c.shiftAmount, 2L);
             if (c.item.item.equals("plank")) check("2 of the 4 planks are left over", c.shiftAmount, 2L);
         }
+
+        // #60: Shift over a chain shows what is still to make or gather (NEI's shiftAmount), also when nothing is collapsed
+        TreeMap<String, Long> shift = new TreeMap<>();
+        List<ChainItem> items = chain();
+        ChainDetails shown = ChainDetails.of(items);
+        for (ChainItem item : items) {
+            ChainDetails.Calc c = shown.calculated.get(item.payload);
+            if (c != null) shift.put(item.item + "@" + item.recipeId + ":" + item.type, c.shiftAmount);
+        }
+        check(
+            "Shift amounts of a plain chain",
+            shift.toString(),
+            "{coal@T:INGREDIENT=2, log@P:INGREDIENT=1, plank@P:RESULT=2, plank@S:INGREDIENT=0, stick@S:RESULT=2, stick@T:INGREDIENT=0, torch@T:RESULT=8}");
 
         System.out.println(failures == 0 ? "ALL OK" : failures + " FAILED");
         System.exit(failures == 0 ? 0 : 1);

@@ -20,6 +20,7 @@ import net.fabricmc.fabric.api.event.Event;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.resources.ResourceLocation;
+import neiaddon.Keys;
 import org.lwjgl.glfw.GLFW;
 
 /**
@@ -195,7 +196,7 @@ final class FabricEvents {
     private static void drag(Screen screen) {
         if (heldButton < 0 || heldScreen != screen) return;
         Minecraft mc = Minecraft.getInstance();
-        if (GLFW.glfwGetMouseButton(mc.getWindow().getWindow(), heldButton) != GLFW.GLFW_PRESS) {
+        if (GLFW.glfwGetMouseButton(mc.getWindow().getWindow(), heldButton) != Keys.PRESS) {
             heldButton = -1;
             return;
         }

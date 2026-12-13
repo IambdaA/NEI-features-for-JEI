@@ -4,7 +4,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
 import neiaddon.event.Bus;
 import neiaddon.event.InputEvent;
-import org.lwjgl.glfw.GLFW;
+import neiaddon.Keys;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -20,8 +20,9 @@ public abstract class MouseHandlerMixin {
 
     @Inject(method = "onPress", at = @At("HEAD"), cancellable = true)
     private void neiaddon$onPress(long window, int button, int action, int mods, CallbackInfo ci) {
+        if (!neiaddon.fabric.FabricEventsAccess.active) return;
         Minecraft mc = Minecraft.getInstance();
-        if (action != GLFW.GLFW_PRESS || mc.screen == null || window != mc.getWindow().getWindow()) return;
+        if (action != Keys.PRESS || mc.screen == null || window != mc.getWindow().getWindow()) return;
         InputEvent.MouseButtonPre event = new InputEvent.MouseButtonPre(button);
         Bus.post(event);
         if (event.isCanceled()) ci.cancel();

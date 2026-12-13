@@ -19,7 +19,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.world.item.ItemStack;
-import org.lwjgl.glfw.GLFW;
 
 /**
  * A bookmark dragged out of the panel onto another mod's ghost slot (a filter or configuration slot that takes a copy of
@@ -97,9 +96,7 @@ final class BookmarkDrag {
     static void render(GuiGraphics g, int mouseX, int mouseY) {
         if (!dragging) return;
         // not MouseHandler.isLeftPressed(): vanilla only sets that when no screen is open
-        if (GLFW.glfwGetMouseButton(Minecraft.getInstance()
-            .getWindow()
-            .getWindow(), GLFW.GLFW_MOUSE_BUTTON_LEFT) != GLFW.GLFW_PRESS) {
+        if (!Keys.mouseDown(Keys.MOUSE_LEFT)) {
             complete();
             return;
         }

@@ -498,8 +498,7 @@ public final class RecipeShape {
     private static String digest(String text) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-1")
-                .digest(
-                    text.getBytes(StandardCharsets.UTF_8));
+                .digest(text.getBytes(StandardCharsets.UTF_8));
             StringBuilder hex = new StringBuilder();
             for (int i = 0; i < 8; i++) hex.append(String.format("%02x", digest[i]));
             return hex.toString();

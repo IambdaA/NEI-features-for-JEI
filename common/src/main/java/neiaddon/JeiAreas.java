@@ -12,8 +12,9 @@ import java.util.Map;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Set;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.BaseStream;
 import java.util.stream.Stream;
 import mezz.jei.api.ingredients.ITypedIngredient;
@@ -49,11 +50,72 @@ public final class JeiAreas {
                     .getMethod("getBackgroundArea");
                 contentsArea.setAccessible(true);
             }
-            return rect(contentsArea.invoke(contents));
+            return remember(rect(contentsArea.invoke(contents)));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             fail("list", e);
             failedList = true;
             return null;
+        }
+    }
+
+    // the list column as last seen with items in it, and the screen (and its size) it was on
+    private static Rect2i lastList;
+    private static Screen lastListScreen;
+    private static int lastListW, lastListH;
+    private static boolean failedNoMatches;
+    private static Field toggleStateField;
+
+    /** While a search matches nothing JEI's list area is empty; the column it had on this screen stands in for it. */
+    private static Rect2i remember(Rect2i r) {
+        Screen s = McCompat.screen();
+        if (r.getWidth() > 0 && r.getHeight() > 0) {
+            lastList = r;
+            lastListScreen = s;
+            if (s != null) {
+                lastListW = s.width;
+                lastListH = s.height;
+            }
+            return r;
+        }
+        Rect2i last = lastListOn(s);
+        return last != null && noMatches() ? last : r;
+    }
+
+    private static Rect2i lastListOn(Screen s) {
+        return s != null && s == lastListScreen && s.width == lastListW && s.height == lastListH ? lastList : null;
+    }
+
+    /**
+     * Is JEI's item list on? JEI's own {@code isListDisplayed()} also turns false while a search matches nothing (a grid of
+     * no items has no room), and the buttons and the quantity bar that go with the list would vanish with it (#62).
+     */
+    public static boolean listShown() {
+        if (Calculator.runtime == null) return false;
+        if (Calculator.runtime.getIngredientListOverlay()
+            .isListDisplayed()) return true;
+        return list() != null && lastListOn(McCompat.screen()) != null && noMatches();
+    }
+
+    /** True when JEI's overlay is on and its list is off only because the search text matches no item. */
+    private static boolean noMatches() {
+        if (failedNoMatches || Calculator.runtime == null) return false;
+        try {
+            mezz.jei.api.runtime.IIngredientFilter filter = Calculator.runtime.getIngredientFilter();
+            if (filter.getFilterText()
+                .isEmpty()) return false;
+            Object overlay = Calculator.runtime.getIngredientListOverlay();
+            if (Calculator.runtime.getIngredientListOverlay()
+                .isListDisplayed()) return false;
+            // the list hidden on purpose (JEI's overlay toggle) stays hidden
+            if (toggleStateField == null) toggleStateField = field(overlay.getClass(), "toggleState");
+            Object toggle = toggleStateField.get(overlay);
+            if (toggle == null || !Boolean.TRUE.equals(invoke(toggle, "isOverlayEnabled"))) return false;
+            return filter.getFilteredIngredients(mezz.jei.api.constants.VanillaTypes.ITEM_STACK)
+                .isEmpty();
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            fail("empty search", e);
+            failedNoMatches = true;
+            return false;
         }
     }
 
@@ -112,12 +174,25 @@ public final class JeiAreas {
 
     // ---------------------------------------------------------------- reflection helpers (cached, misses too)
 
-    private static final Map<String, Optional<Method>> METHODS = new HashMap<>();
-    private static final Map<String, Optional<Field>> FIELDS = new HashMap<>();
+    /** Per class: method name -> the method (or empty when it has none). No key string is built per lookup. */
+    private static final ClassValue<Map<String, Optional<Method>>> METHODS = new ClassValue<>() {
+        @Override
+        protected Map<String, Optional<Method>> computeValue(Class<?> type) {
+            return new ConcurrentHashMap<>();
+        }
+    };
+    private static final ClassValue<Map<String, Optional<Field>>> FIELDS = new ClassValue<>() {
+        @Override
+        protected Map<String, Optional<Field>> computeValue(Class<?> type) {
+            return new ConcurrentHashMap<>();
+        }
+    };
 
     /** A method without parameters (public, or declared on the class or a superclass), or null. */
     static Method method(Class<?> type, String name) {
-        return METHODS.computeIfAbsent(type.getName() + '#' + name, k -> {
+        Map<String, Optional<Method>> byName = METHODS.get(type);
+        Optional<Method> found = byName.get(name);
+        if (found == null) {
             Method m = null;
             try {
                 m = type.getMethod(name);
@@ -128,10 +203,17 @@ public final class JeiAreas {
                     } catch (NoSuchMethodException ignored2) {}
                 }
             }
-            if (m != null) m.setAccessible(true);
-            return Optional.ofNullable(m);
-        })
-            .orElse(null);
+            if (m != null) {
+                try {
+                    m.setAccessible(true);
+                } catch (RuntimeException e) {
+                    m = null;
+                }
+            }
+            found = Optional.ofNullable(m);
+            byName.put(name, found);
+        }
+        return found.orElse(null);
     }
 
     /** A method of one parameter (any type) with this name, declared on the class or a superclass, or null. */
@@ -148,15 +230,19 @@ public final class JeiAreas {
         return null;
     }
 
-    private static Field cachedField(Class<?> type, String name) {
-        return FIELDS.computeIfAbsent(type.getName() + '.' + name, k -> {
+    /** {@link #field}, looked up once per class and name (misses too); null when there is none. */
+    static Field cachedField(Class<?> type, String name) {
+        Map<String, Optional<Field>> byName = FIELDS.get(type);
+        Optional<Field> found = byName.get(name);
+        if (found == null) {
             try {
-                return Optional.of(field(type, name));
-            } catch (NoSuchFieldException e) {
-                return Optional.empty();
+                found = Optional.of(field(type, name));
+            } catch (NoSuchFieldException | RuntimeException e) {
+                found = Optional.empty();
             }
-        })
-            .orElse(null);
+            byName.put(name, found);
+        }
+        return found.orElse(null);
     }
 
     /** Calls the first of these parameterless methods the object has (JEI renames them between versions). */
@@ -672,19 +758,27 @@ public final class JeiAreas {
     }
 
     private static int num(Object o, String a, String b) throws ReflectiveOperationException {
-        Method m;
-        try {
-            m = o.getClass()
-                .getMethod(a);
-        } catch (NoSuchMethodException e) {
-            m = o.getClass()
-                .getMethod(b);
-        }
-        m.setAccessible(true);
+        // record accessor first (x()), then the getter (getX()); both looked up once per class (this runs every frame)
+        Method m = method(o.getClass(), a);
+        if (m == null) m = method(o.getClass(), b);
+        if (m == null) throw new NoSuchMethodException(o.getClass()
+            .getName() + "." + a + " / " + b + "()");
         return ((Number) m.invoke(o)).intValue();
     }
 
     private static void fail(String what, Throwable e) {
+        if (emiActive()) {
+            NeiAddon.LOGGER.debug("JEI layout lookup '{}' failed (EMI is the active recipe viewer)", what, e);
+            return;
+        }
         NeiAddon.LOGGER.warn("JEI layout lookup '{}' failed; this part falls back to a fixed layout", what, e);
+    }
+
+    /**
+     * Whether EMI draws the item list. JEI's own overlay is not built then, so its reflected fields are missing on purpose
+     * and a failed lookup is expected, not a warning.
+     */
+    static boolean emiActive() {
+        return EmiCompat.installed();
     }
 }

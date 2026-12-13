@@ -69,7 +69,7 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
     private static Field groupRecipe;
 
     /** The shared entry of a group with no recipe shape (so it is not tried every frame). */
-    private static final Entry NONE = new Entry(null, null, null, null, false);
+    private static final Entry NONE = new Entry(null, null, null, null, false, false);
 
     /** Recipe group -> its buttons; weak, and pruned to the groups on the page on every frame (see {@link #render}). */
     private static final Map<Object, Entry> entries = new WeakHashMap<>();
@@ -90,13 +90,16 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
         final Widget emiDefault;
         /** EMI's default button was replaced by a {@link FavoriteButton}: EMI then draws the heart's tooltip itself. */
         final boolean wrapped;
+        /** #61: EMI gave this recipe no tree button (it does not support EMI's tree), so the addon draws one under the heart. */
+        final boolean ownTree;
 
-        Entry(EmiRecipeView view, RecipeHearts.Controller heart, Layout layout, Widget emiDefault, boolean wrapped) {
+        Entry(EmiRecipeView view, RecipeHearts.Controller heart, Layout layout, Widget emiDefault, boolean wrapped, boolean ownTree) {
             this.view = view;
             this.heart = heart;
             this.layout = layout;
             this.emiDefault = emiDefault;
             this.wrapped = wrapped;
+            this.ownTree = ownTree;
         }
     }
 
@@ -105,7 +108,7 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
      * EMI's own default button, which only takes clicks while a tree waits (EMI draws it; its tooltip is EMI's unless a tree
      * waits).
      */
-    private record Hit(Rect2i rect, Entry entry, boolean emiDefault) {}
+    private record Hit(Rect2i rect, Entry entry, boolean emiDefault, boolean tree) {}
 
     @Override
     public void render(Screen screen, GuiGraphics g, int mouseX, int mouseY) {
@@ -142,15 +145,77 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
         drawTooltip(g, mouseX, mouseY);
     }
 
-    /** The heart of a group at its cell, with the mouse position for the keys over recipes. */
+    /** EMI's button sheet (EmiRenderHelper.BUTTONS), read once; null when it cannot be (the old bare heart is drawn then). */
+    private static net.minecraft.resources.ResourceLocation buttonSheet;
+    private static boolean sheetRead;
+
+    private static net.minecraft.resources.ResourceLocation sheet() {
+        if (!sheetRead) {
+            sheetRead = true;
+            try {
+                buttonSheet = (net.minecraft.resources.ResourceLocation) Class.forName("dev.emi.emi.EmiRenderHelper")
+                    .getField("BUTTONS")
+                    .get(null);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                NeiAddon.LOGGER.debug("Could not read EMI's button sheet; hearts are drawn without EMI's frame", e);
+            }
+        }
+        return buttonSheet;
+    }
+
+    /** One of EMI's 12 x 12 buttons from its sheet ({@code u} the column: 48 heart, 36 tree; {@code v} the row's state). */
+    private static boolean emiButton(GuiGraphics g, Rect2i rect, int u, int v, boolean hover) {
+        net.minecraft.resources.ResourceLocation sheet = sheet();
+        if (sheet == null) return false;
+        g.blit(sheet, rect.getX(), rect.getY(), 12, 12, u, v + (hover ? 12 : 0), 12, 12, 256, 256);
+        return true;
+    }
+
+    @Override
+    public String drawn() {
+        int trees = 0;
+        for (Hit h : hits) if (h.tree()) trees++;
+        return "hearts=" + (hits.size() - trees) + " trees=" + trees;
+    }
+
+    /**
+     * The heart of a group at its cell, with the mouse position for the keys over recipes. Drawn as EMI draws its own
+     * default button (its frame, the same sheet; EMI's "default recipe" state is the favorite), so a recipe EMI gave no
+     * buttons looks like the others (#61).
+     */
     private void drawHeart(GuiGraphics g, Entry entry, int gx, int gy, int mouseX, int mouseY) {
         Bounds cell = entry.layout.heartCell();
         Rect2i rect = screenRect(cell, gx, gy);
-        if (inside(rect, mouseX, mouseY)) g.fill(rect.getX(), rect.getY(), rect.getX() + CELL, rect.getY() + CELL, HOVER);
-        IDrawable icon = entry.heart.icon();
-        icon.draw(g, rect.getX() + (CELL - icon.getWidth()) / 2, rect.getY() + (CELL - icon.getHeight()) / 2);
+        boolean hover = inside(rect, mouseX, mouseY);
+        if (!emiButton(g, rect, 48, entry.heart.on() ? 36 : 0, hover)) {
+            if (hover) g.fill(rect.getX(), rect.getY(), rect.getX() + CELL, rect.getY() + CELL, HOVER);
+            IDrawable icon = entry.heart.icon();
+            icon.draw(g, rect.getX() + (CELL - icon.getWidth()) / 2, rect.getY() + (CELL - icon.getHeight()) / 2);
+        }
         entry.heart.frame(rect, mouseX, mouseY);
-        hits.add(new Hit(rect, entry, false));
+        hits.add(new Hit(rect, entry, false, false));
+        if (entry.ownTree) {
+            Rect2i tree = screenRect(entry.layout.treeCell(), gx, gy);
+            emiButton(g, tree, 36, 0, inside(tree, mouseX, mouseY));
+            hits.add(new Hit(tree, entry, false, true));
+        }
+    }
+
+    /** Does the recipe have a recipe tree button, EMI's or the addon's replacement of it? */
+    private static boolean hasTreeButton(WidgetHolder holder) {
+        try {
+            Object widgets = holder.getClass()
+                .getField("widgets")
+                .get(holder);
+            for (Object widget : (List<?>) widgets) {
+                if (widget instanceof TreeButton) return true;
+                if (widget instanceof Widget w && TREE_BUTTON.equals(w.getClass()
+                    .getName())) return true;
+            }
+            return false;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return true;
+        }
     }
 
     /**
@@ -162,7 +227,7 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
         Bounds b = entry.emiDefault.getBounds();
         Rect2i rect = new Rect2i(gx + b.x(), gy + b.y(), b.width(), b.height());
         entry.heart.frame(rect, mouseX, mouseY);
-        if (TreeRecipes.waiting()) hits.add(new Hit(rect, entry, true));
+        if (TreeRecipes.waiting()) hits.add(new Hit(rect, entry, true, false));
     }
 
     /** The tooltip of the button under the mouse, drawn last so no other drawing covers it. */
@@ -176,7 +241,7 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
             // button shows EMI's own tooltip, except while a tree waits: then ours (the pick line) shows below it
             if (hit.emiDefault() && (hit.entry().wrapped || !TreeRecipes.waiting())) return;
             try {
-                List<Component> lines = hit.entry().heart.tooltipLines();
+                List<Component> lines = hit.tree() ? List.of(Component.translatable("tooltip.emi.view_tree")) : hit.entry().heart.tooltipLines();
                 // EMI draws its own one-line tooltip for its button at the mouse: ours goes just below it
                 int y = hit.emiDefault() ? mouseY + EMI_TOOLTIP_GAP : mouseY;
                 g.renderComponentTooltip(Minecraft.getInstance().font, lines, mouseX, y);
@@ -200,7 +265,7 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
         try {
             for (Hit hit : hits) {
                 if (!inside(hit.rect(), mouseX, mouseY)) continue;
-                boolean used = hit.entry().heart != null && hit.entry().heart.press(false);
+                boolean used = hit.entry().heart != null && (hit.tree() ? RecipeHearts.openTree(hit.entry().heart) : hit.entry().heart.press(false));
                 if (!used) return false;
                 Minecraft.getInstance()
                     .getSoundManager()
@@ -300,7 +365,8 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
             if (heart != null && !hasHeart) logNoHeart(recipe, "usable() is false: " + heart.unusableReason());
             Widget emiDefault = defaultButtonOf(holder);
             boolean wrapped = hasHeart && wrapButtons(holder, heart);
-            return new Entry(view, hasHeart ? heart : null, new Layout(holder), emiDefault, wrapped);
+            boolean ownTree = hasHeart && emiDefault == null && !hasTreeButton(holder);
+            return new Entry(view, hasHeart ? heart : null, new Layout(holder), emiDefault, wrapped, ownTree);
         } catch (RuntimeException | LinkageError e) {
             if (!warnedEntry) {
                 warnedEntry = true;
@@ -519,6 +585,28 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
 
         Layout(WidgetHolder holder) {
             this.holder = holder;
+        }
+
+        private Bounds tree;
+
+        /** The cell of the addon's own tree button: the first free cell after the heart's (#61). */
+        Bounds treeCell() {
+            if (tree == null) tree = findAfter(heartCell());
+            return tree;
+        }
+
+        private Bounds findAfter(Bounds taken) {
+            int w = holder.getWidth();
+            List<Bounds> others = others();
+            if (others == null) return cell(w, 0, 1);
+            int maxY = Math.max(CELL, holder.getHeight() + 4);
+            for (int column = 0; column < COLUMNS; column++) {
+                for (int row = 0; STEP * row + CELL <= maxY; row++) {
+                    Bounds cell = cell(w, column, row);
+                    if (free(cell, others, w) && cell.overlap(taken).empty()) return cell;
+                }
+            }
+            return cell(w, COLUMNS + 1, 0);
         }
 
         /** The heart's cell. */

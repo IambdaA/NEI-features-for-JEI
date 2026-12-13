@@ -142,15 +142,22 @@ final class UtilityBar {
         }
     }
 
+    /** A game mode's name as a player reads it ({@code mode} is the command's word). */
+    private static String modeName(String mode) {
+        String k = "neiaddon.utilitybar.mode_" + mode;
+        return Lang.get(k);
+    }
+
     private static List<String> tip(Kind kind) {
         return switch (kind) {
-            case RAIN -> List.of(raining() ? "Turn rain off" : "Turn rain on");
-            case GAMEMODE -> List.of("Current game mode: " + current(), "§7Click: set game mode to " + next());
-            case DAWN -> List.of("Set time to dawn");
-            case NOON -> List.of("Set time to noon");
-            case DUSK -> List.of("Set time to dusk");
-            case MIDNIGHT -> List.of("Set time to midnight");
-            case HEAL -> List.of("Heal the player");
+            case RAIN -> List.of(Lang.get(raining() ? "neiaddon.utilitybar.rain_off" : "neiaddon.utilitybar.rain_on"));
+            case GAMEMODE -> List.of(Lang.get("neiaddon.utilitybar.gamemode_current", modeName(current())),
+                "§7" + Lang.get("neiaddon.utilitybar.gamemode_next", modeName(next())));
+            case DAWN -> List.of(Lang.get("neiaddon.utilitybar.time_dawn"));
+            case NOON -> List.of(Lang.get("neiaddon.utilitybar.time_noon"));
+            case DUSK -> List.of(Lang.get("neiaddon.utilitybar.time_dusk"));
+            case MIDNIGHT -> List.of(Lang.get("neiaddon.utilitybar.time_midnight"));
+            case HEAL -> List.of(Lang.get("neiaddon.utilitybar.heal"));
         };
     }
 
@@ -179,6 +186,7 @@ final class UtilityBar {
         if (buttons.isEmpty()) return;
         Font font = Minecraft.getInstance().font;
         GuiGraphics g = event.getGuiGraphics();
+        Pose.front(g);
         Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.identity();

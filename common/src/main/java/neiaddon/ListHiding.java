@@ -17,8 +17,8 @@ import mezz.jei.api.ingredients.subtypes.UidContext;
 import mezz.jei.api.runtime.IIngredientFilter;
 import mezz.jei.api.runtime.IIngredientManager;
 import mezz.jei.api.runtime.IJeiRuntime;
-import net.minecraft.world.item.ItemStack;
 import neiaddon.event.ClientTickEvent;
+import net.minecraft.world.item.ItemStack;
 import neiaddon.event.SubscribeEvent;
 
 /**

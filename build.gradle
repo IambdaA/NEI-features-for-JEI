@@ -6,6 +6,16 @@ plugins {
     id 'net.fabricmc.fabric-loom-remap' version "${loom_version}" apply false
 }
 
+// neiSrc / neiRes name the folders the loaders build from. In the developer's workspace the code of all versions
+// sits in one shared folder; this branch holds the code of this version only, in this tree's own folders.
+ext.neiMc = '1.21.1'
+allprojects {
+    ext.neiSrc = { Project p, String path -> rootProject.file(path) }
+    ext.neiRes = { Project p, String path -> rootProject.file(path) }
+}
+// the plain-Java checks (checks/java), run by `./gradlew build`
+apply from: 'gradle/checks.gradle'
+
 tasks.named('wrapper', Wrapper).configure {
     distributionType = Wrapper.DistributionType.BIN
 }

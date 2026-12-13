@@ -17,6 +17,7 @@ public abstract class GuiGraphicsMixin {
     @Inject(method = "renderTooltipInternal", at = @At("HEAD"), cancellable = true)
     private void neiaddon$renderTooltip(Font font, List<ClientTooltipComponent> components, int x, int y, ClientTooltipPositioner positioner,
         CallbackInfo ci) {
+        if (!neiaddon.fabric.FabricEventsAccess.active) return;
         if (neiaddon.HeldItemDelete.hideTooltip() || neiaddon.IngredientDirectory.hideTooltip(font, components, x, y, positioner)) ci.cancel();
     }
 }

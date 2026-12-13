@@ -1,5 +1,6 @@
 package neiaddon.emi;
 
+import neiaddon.Keys;
 import dev.emi.emi.api.recipe.EmiRecipe;
 import dev.emi.emi.api.recipe.EmiRecipeCategory;
 import dev.emi.emi.api.stack.EmiIngredient;
@@ -23,11 +24,11 @@ import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
 import neiaddon.AddonConfig;
 import neiaddon.EmiCompat;
+import neiaddon.Lang;
 import neiaddon.NeiAddon;
 import neiaddon.RecipeData;
 import neiaddon.SearchItem;
 import neiaddon.search.SearchQuery;
-import org.lwjgl.glfw.GLFW;
 
 /**
  * The recipe search on EMI's recipe screen: the field and magnifier of {@code RecipeFilter}, drawn in EMI's page bar between
@@ -390,7 +391,7 @@ final class EmiRecipeSearch implements EmiCompat.RecipeSearchHooks {
         EmiCompat.button(g, font, bx, y, TOGGLE_W, h, over || open);
         magnifier(g, bx, y + (h - 12) / 2, 0xFF202020);
         if (over) {
-            g.renderTooltip(font, List.of(Component.literal(open ? "Close recipe search" : "Recipe search")
+            g.renderTooltip(font, List.of(Component.literal(Lang.get(open ? "neiaddon.emi.search_close" : "neiaddon.emi.search_open"))
                 .getVisualOrderText()), mouseX, mouseY);
         }
         if (!open) return;
@@ -416,7 +417,7 @@ final class EmiRecipeSearch implements EmiCompat.RecipeSearchHooks {
             if (indexing()) {
                 status = Math.round(cursor * 100f / Math.max(1, all.size())) + "%";
             } else if (matchCount == 0) {
-                status = "no match";
+                status = Lang.get("neiaddon.emi.search_no_match");
                 statusColor = 0xFFFF5555;
             } else if (matchCount > 0) {
                 status = matchCount + " / " + all.size();
@@ -426,7 +427,7 @@ final class EmiRecipeSearch implements EmiCompat.RecipeSearchHooks {
         if (!status.isEmpty()) g.drawString(font, status, x + w - statusW + 1, y + 2, statusColor, true);
 
         if (text.isEmpty() && !focused) {
-            g.drawString(font, "Search recipes", x + 4, y + 2, 0xFF707070, false);
+            g.drawString(font, Lang.get("neiaddon.emi.search_hint"), x + 4, y + 2, 0xFF707070, false);
         } else {
             String shown = font.plainSubstrByWidth(text, w - 8 - statusW, true) + (focused && (System.currentTimeMillis() / 500) % 2 == 0 ? "_" : "");
             g.drawString(font, shown, x + 4, y + 2, 0xFFE0E0E0, true);
@@ -434,9 +435,9 @@ final class EmiRecipeSearch implements EmiCompat.RecipeSearchHooks {
 
         if (inside(mouseX, mouseY, x, top, w, h)) {
             List<FormattedCharSequence> tip = new ArrayList<>();
-            for (String line : new String[] { "Recipe search", "<ingredient   >result   ^catalyst", "| or   - not   { } group", "@mod  #tooltip  $tag  &id  \"text\"  /regex/",
-                "Right click clears", "Click the magnifier again to close" }) {
-                tip.add(Component.literal(line)
+            for (String key : new String[] { "neiaddon.emi.search_open", "neiaddon.emi.search_help_ingredient", "neiaddon.emi.search_help_logic", "neiaddon.emi.search_help_prefixes",
+                "neiaddon.emi.search_help_clear", "neiaddon.emi.search_help_close" }) {
+                tip.add(Component.literal(Lang.get(key))
                     .getVisualOrderText());
             }
             g.renderTooltip(font, tip, mouseX, mouseY);
@@ -542,12 +543,12 @@ final class EmiRecipeSearch implements EmiCompat.RecipeSearchHooks {
     public boolean key(Screen s, int keyCode) {
         if (!enabled() || !focused || s != screen) return false;
         try {
-            if (keyCode == GLFW.GLFW_KEY_ESCAPE || keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+            if (keyCode == Keys.ESCAPE || keyCode == Keys.ENTER || keyCode == Keys.KP_ENTER) {
                 focused = false;
-            } else if (keyCode == GLFW.GLFW_KEY_BACKSPACE) {
+            } else if (keyCode == Keys.BACKSPACE) {
                 if (Screen.hasControlDown()) setText("");
                 else if (!text.isEmpty()) setText(text.substring(0, text.length() - 1));
-            } else if (keyCode == GLFW.GLFW_KEY_V && Screen.hasControlDown()) {
+            } else if (keyCode == Keys.V && Screen.hasControlDown()) {
                 setText(text + Minecraft.getInstance().keyboardHandler.getClipboard()
                     .replaceAll("[\\r\\n\\t]+", " "));
             }

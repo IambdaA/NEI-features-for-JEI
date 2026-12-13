@@ -2,6 +2,9 @@ package neiaddon.search;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -280,11 +283,45 @@ public final class SearchQuery {
     /** Plain and regex matching of one term against a text, ignoring case. */
     public static boolean textMatches(String haystack, String term, boolean regex) {
         if (haystack == null) return false;
-        if (!regex) return haystack.toLowerCase().contains(term.toLowerCase());
-        try {
-            return Pattern.compile(term, Pattern.CASE_INSENSITIVE).matcher(haystack).find();
-        } catch (PatternSyntaxException e) {
-            return false;
+        return textMatches(haystack, regex ? null : haystack.toLowerCase(), term, regex);
+    }
+
+    /**
+     * {@link #textMatches(String, String, boolean)} with the haystack's lower case already worked out (an item keeps it,
+     * so a search over thousands of items doesn't lower every text again). The term's lower case and compiled pattern are
+     * kept too: a search asks the same few terms of every item.
+     */
+    public static boolean textMatches(String haystack, String lowerHaystack, String term, boolean regex) {
+        if (haystack == null) return false;
+        if (!regex) return (lowerHaystack != null ? lowerHaystack : haystack.toLowerCase()).contains(lower(term));
+        Pattern p = pattern(term);
+        return p != null && p.matcher(haystack).find();
+    }
+
+    private static final Map<String, String> LOWER = new ConcurrentHashMap<>();
+    private static final Map<String, Optional<Pattern>> PATTERNS = new ConcurrentHashMap<>();
+
+    private static String lower(String term) {
+        String l = LOWER.get(term);
+        if (l == null) {
+            if (LOWER.size() > 256) LOWER.clear();
+            l = term.toLowerCase();
+            LOWER.put(term, l);
         }
+        return l;
+    }
+
+    private static Pattern pattern(String term) {
+        Optional<Pattern> p = PATTERNS.get(term);
+        if (p == null) {
+            if (PATTERNS.size() > 256) PATTERNS.clear();
+            try {
+                p = Optional.of(Pattern.compile(term, Pattern.CASE_INSENSITIVE));
+            } catch (PatternSyntaxException e) {
+                p = Optional.empty();
+            }
+            PATTERNS.put(term, p);
+        }
+        return p.orElse(null);
     }
 }

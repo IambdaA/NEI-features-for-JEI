@@ -1,5 +1,6 @@
 package neiaddon;
 
+import neiaddon.event.ClientTickEvent;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.ClickEvent;
@@ -7,7 +8,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import neiaddon.event.SubscribeEvent;
-import neiaddon.event.ClientTickEvent;
 
 /**
  * A chat message on joining a world, shown only with EMI installed: the addon works with EMI, and it asks players to
@@ -46,18 +46,14 @@ public final class EmiNote {
                 .withUnderlined(true)
                 .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, ReleaseNote.URL))
                 .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal(ReleaseNote.URL))));
-        MutableComponent hide = Component.literal("[Turn off this message]")
+        MutableComponent hide = Lang.text("neiaddon.notes.turn_off")
             .withStyle(style -> style.withColor(ChatFormatting.GRAY)
                 .withUnderlined(true)
                 .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + COMMAND))
-                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Turns off EMI Note in Chat (NEI Features Options > Inventory)"))));
-        return Component.literal("[NEI Features] ")
+                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Lang.text("neiaddon.notes.emi_turn_off_hover"))));
+        return Component.literal(Lang.get("neiaddon.common.prefix") + " ")
             .withStyle(ChatFormatting.GOLD)
-            .append(Component.literal("EMI is supported but untested please report anything broken on ")
-                .withStyle(ChatFormatting.YELLOW))
-            .append(github)
-            .append(Component.literal(". ")
-                .withStyle(ChatFormatting.YELLOW))
+            .append(ReleaseNote.withLink("neiaddon.notes.emi", github, ChatFormatting.YELLOW))
             .append(hide);
     }
 
@@ -67,8 +63,7 @@ public final class EmiNote {
         AddonConfig.EMI_NOTE.save();
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) {
-            mc.player.sendSystemMessage(Component.literal("[NEI Features] The EMI note is turned off "
-                + "(NEI Features Options > Inventory > EMI Note in Chat turns it back on).")
+            mc.player.sendSystemMessage(Component.literal(Lang.get("neiaddon.common.prefix") + " " + Lang.get("neiaddon.notes.emi_off"))
                 .withStyle(ChatFormatting.GRAY));
         }
     }

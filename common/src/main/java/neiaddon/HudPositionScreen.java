@@ -4,10 +4,8 @@ import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import org.lwjgl.glfw.GLFW;
 
 /**
  * NEI's GuiHighlightTips: shows a sample of the highlight tip that you drag to where you want it. Esc closes it.
@@ -19,7 +17,7 @@ public final class HudPositionScreen extends Screen {
     private int grabX, grabY;
 
     private HudPositionScreen() {
-        super(Component.literal("Highlight Tooltips"));
+        super(Lang.text("neiaddon.options.page.highlight"));
     }
 
     public static void open() {
@@ -30,11 +28,10 @@ public final class HudPositionScreen extends Screen {
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
         super.render(g, mouseX, mouseY, delta);
         var font = Minecraft.getInstance().font;
-        List<String> lines = List.of("Sample");
+        List<String> lines = List.of(Lang.get("neiaddon.hudpositionscreen.sample"));
         int[] b = HighlightTips.box(font, lines, AddonConfig.HUD_X.get(), AddonConfig.HUD_Y.get(), width, height);
 
-        boolean down = GLFW.glfwGetMouseButton(Minecraft.getInstance().getWindow().getWindow(), GLFW.GLFW_MOUSE_BUTTON_LEFT)
-            == GLFW.GLFW_PRESS;
+        boolean down = Keys.mouseDown(Keys.MOUSE_LEFT);
         if (down && !dragging && mouseX >= b[0] && mouseX < b[0] + b[2] && mouseY >= b[1] && mouseY < b[1] + b[3]) {
             dragging = true;
             grabX = mouseX - b[0];
@@ -52,7 +49,7 @@ public final class HudPositionScreen extends Screen {
         }
 
         HighlightTips.draw(g, font, new ItemStack(Items.DIAMOND_BLOCK), lines, AddonConfig.HUD_X.get(), AddonConfig.HUD_Y.get());
-        String hint = "Drag the box to move it. Esc to close.";
+        String hint = Lang.get("neiaddon.hudpositionscreen.hint");
         g.drawString(font, hint, (width - font.width(hint)) / 2, height - 20, 0xFFFFFFFF, true);
     }
 }

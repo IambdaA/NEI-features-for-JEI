@@ -43,11 +43,11 @@ public final class ShareClient {
         ClientPacketListener connection = Minecraft.getInstance().getConnection();
         if (connection == null || !connection.getConnection()
             .isConnected() || !ClientPlatform.get().canSendToServer(Share.ShareRequest.TYPE)) {
-            say("The server does not have the NEI addon, so links cannot be shared in chat.");
+            say(Lang.get("neiaddon.share.no_server"));
             return true;
         }
         if (payload.length() > Share.MAX_LENGTH) {
-            say("That is too big to share in chat.");
+            say(Lang.get("neiaddon.share.too_big"));
             return true;
         }
         ClientPlatform.get().sendToServer(new Share.ShareRequest(payload));
@@ -102,7 +102,7 @@ public final class ShareClient {
     static void onChatReceived(ClientChatReceivedEvent event) {
         Component message = event.getMessage();
         if (!message.getString()
-            .contains("Click to add bookmark")) return;
+            .contains(Lang.get("neiaddon.share.click_to_add"))) return;
         message.visit((style, text) -> {
             ClickEvent click = style.getClickEvent();
             if (click != null && click.getAction() == ClickEvent.Action.RUN_COMMAND) {
@@ -120,14 +120,14 @@ public final class ShareClient {
             payload = CACHE.get(id.isEmpty() ? latest : id);
         }
         if (payload == null) {
-            say("Missing cached payload");
+            say(Lang.get("neiaddon.share.missing_payload"));
             return;
         }
         NeiAddon.LOGGER.info("Importing: {}", payload.replace("\n", " | ").replace("\t", " "));
         if (!Bookmarks.importShared(payload)) {
-            say("Invalid bookmark payload");
+            say(Lang.get("neiaddon.share.invalid_payload"));
             return;
         }
-        say("Bookmark added!");
+        say(Lang.get("neiaddon.share.added"));
     }
 }

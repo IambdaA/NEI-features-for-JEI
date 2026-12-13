@@ -17,10 +17,7 @@ import neiaddon.chain.TreeStatsLayout;
 /**
  * The crafting tree maths and layout (NEI's CraftingTreeMath / CraftingTreeCanvas) without Minecraft.
  *
- * <pre>
- * javac -d /tmp/tcheck common/src/main/java/neiaddon/chain/*.java tools/TreeCheck.java
- * java -cp /tmp/tcheck TreeCheck
- * </pre>
+ * Run by the build in every tree (shared/gradle/checks.gradle; on its own: ./gradlew neiChecks).
  */
 public class TreeCheck {
 

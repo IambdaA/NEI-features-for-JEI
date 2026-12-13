@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import neiaddon.FluidStacks;
+import neiaddon.Lang;
 import neiaddon.NeiAddon;
 import neiaddon.RecipeLookup;
 import neiaddon.StackIds;
@@ -162,7 +163,12 @@ final class Visits {
     static void sayStopped(String why) {
         NeiAddon.LOGGER.info("Autocrafting stopped while crafting {}: {}", current, why);
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player != null) mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal("§6[NEI Features] §eAutocrafting stopped: " + why + "."));
+        if (mc.player != null) mc.player.sendSystemMessage(chat(Lang.get("neiaddon.autocraft.stopped", why)));
+    }
+
+    /** A chat line of the addon: the coloured prefix, then {@code text} (already translated) in yellow. */
+    static net.minecraft.network.chat.Component chat(String text) {
+        return net.minecraft.network.chat.Component.literal("§6" + Lang.get("neiaddon.common.prefix") + " §e" + text);
     }
 
     /**
@@ -191,19 +197,19 @@ final class Visits {
             if (why == null && ae2) {
                 String missing = ae2Missing(recipeId);
                 if (missing == null) missing = ae2MissingTool(recipeId);
-                if (missing != null) why = missing + " is not in the inventory, the network or the grid";
+                if (missing != null) why = Lang.get("neiaddon.autocraft.not_in_network", missing);
             }
             if (why == null) {
                 RecipeLookup.Target<?> target = target(recipeId);
-                why = target == null ? "recipe not found" : target.whyNot(menu, mc.player);
+                why = target == null ? Lang.get("neiaddon.autocraft.recipe_not_found") : target.whyNot(menu, mc.player);
             }
-            if (why == null) why = "ran out of ingredients";
-            parts.add(recipeName(recipeId) + ": crafted " + crafted + " of " + want + " (" + why + ")");
+            if (why == null) why = Lang.get("neiaddon.autocraft.ran_out");
+            parts.add(Lang.get("neiaddon.autocraft.short_part", recipeName(recipeId), crafted, want, why));
         }
-        String rest = more > 0 ? " | and " + more + " more" : "";
+        String rest = more > 0 ? " | " + Lang.get("neiaddon.autocraft.and_more", more) : "";
         NeiAddon.LOGGER.info("Autocrafting finished{}", parts.isEmpty() ? "" : "; came up short: " + String.join(" | ", parts) + rest);
-        if (!parts.isEmpty() && mc.player != null) mc.player.sendSystemMessage(net.minecraft.network.chat.Component
-            .literal("§6[NEI Features] §eAutocrafting finished, but these recipes came up short: " + String.join(" | ", parts) + rest + "."));
+        if (!parts.isEmpty() && mc.player != null) mc.player.sendSystemMessage(
+            chat(Lang.get("neiaddon.autocraft.finished_short", String.join(" | ", parts) + rest)));
         saySkipped(mc);
     }
 
@@ -214,8 +220,8 @@ final class Visits {
     static void saySkipped(Minecraft mc) {
         if (skippedSaid || skipped.isEmpty()) return;
         skippedSaid = true;
-        if (mc.player != null) mc.player.sendSystemMessage(net.minecraft.network.chat.Component
-            .literal("§6[NEI Features] §eAutocrafting skipped these recipes: " + String.join(" | ", skipped.values()) + "."));
+        if (mc.player != null) mc.player.sendSystemMessage(
+            chat(Lang.get("neiaddon.autocraft.skipped", String.join(" | ", skipped.values()))));
     }
 
     /** Gives up on the visit of a recipe in the walker, and keeps the short reason for the end-of-run line (see {@link #reportUnfinished}). */

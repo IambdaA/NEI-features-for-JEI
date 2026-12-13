@@ -8,6 +8,7 @@ import mezz.jei.api.ingredients.IIngredientType;
 import mezz.jei.api.ingredients.ITypedIngredient;
 import mezz.jei.api.runtime.IIngredientManager;
 import mezz.jei.api.runtime.IJeiRuntime;
+import neiaddon.event.ClientTickEvent;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
@@ -19,9 +20,7 @@ import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import neiaddon.platform.ClientPlatform;
 import neiaddon.event.SubscribeEvent;
-import neiaddon.event.ClientTickEvent;
 import neiaddon.event.ScreenEvent;
-import org.lwjgl.glfw.GLFW;
 
 /** Key bindings with NEI's defaults: A add bookmark, T crafting tree, B hide the panel. */
 public final class CalcKeys {
@@ -30,27 +29,27 @@ public final class CalcKeys {
     static final String CATEGORY = "key.category.neiaddon.main";
 
     // NEI's defaults: bookmark.add = A, bookmark.open_crafting_tree = T, bookmark.hide = B
-    public static final KeyMapping ADD = new KeyMapping("key.neiaddon.bookmark_add", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_A, CATEGORY);
-    public static final KeyMapping TREE = new KeyMapping("key.neiaddon.open_crafting_tree", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_T, CATEGORY);
+    public static final KeyMapping ADD = new KeyMapping("key.neiaddon.bookmark_add", InputConstants.Type.KEYSYM, Keys.A, CATEGORY);
+    public static final KeyMapping TREE = new KeyMapping("key.neiaddon.open_crafting_tree", InputConstants.Type.KEYSYM, Keys.T, CATEGORY);
     // NEI: bookmark.favorite = F (Shift+F over an item of the list saves its favorite recipe tree)
-    public static final KeyMapping FAVORITE = new KeyMapping("key.neiaddon.bookmark_favorite", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F, CATEGORY);
+    public static final KeyMapping FAVORITE = new KeyMapping("key.neiaddon.bookmark_favorite", InputConstants.Type.KEYSYM, Keys.F, CATEGORY);
     /** NEI's gui.craft_items: with Shift, autocraft what the inventory is missing (#46; with Ctrl, craft
      *  the wanted amount again; NEI has the Ctrl rule the other way). */
-    public static final KeyMapping CRAFT = new KeyMapping("key.neiaddon.craft_items", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_C, CATEGORY);
+    public static final KeyMapping CRAFT = new KeyMapping("key.neiaddon.craft_items", InputConstants.Type.KEYSYM, Keys.C, CATEGORY);
     /** NEI's bookmark.chat_link: with Ctrl, send a link to chat (Ctrl + Shift for a recipe). */
-    public static final KeyMapping CHAT_LINK = new KeyMapping("key.neiaddon.chat_link", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_L, CATEGORY);
+    public static final KeyMapping CHAT_LINK = new KeyMapping("key.neiaddon.chat_link", InputConstants.Type.KEYSYM, Keys.L, CATEGORY);
     /** NEI's bookmark.pull_items: pull the hovered item (or group) out of the open chest; Shift: only what is missing. */
-    public static final KeyMapping PULL = new KeyMapping("key.neiaddon.pull_items", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_V, CATEGORY);
-    public static final KeyMapping GIVE = new KeyMapping("key.neiaddon.give_missing", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, CATEGORY);
+    public static final KeyMapping PULL = new KeyMapping("key.neiaddon.pull_items", InputConstants.Type.KEYSYM, Keys.V, CATEGORY);
+    public static final KeyMapping GIVE = new KeyMapping("key.neiaddon.give_missing", InputConstants.Type.KEYSYM, Keys.G, CATEGORY);
     /** Over an item or fluid in an Applied Energistics 2 screen: type its name into the terminal's search box. */
-    public static final KeyMapping SEARCH_NAME = new KeyMapping("key.neiaddon.ae2_search", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_T, CATEGORY);
+    public static final KeyMapping SEARCH_NAME = new KeyMapping("key.neiaddon.ae2_search", InputConstants.Type.KEYSYM, Keys.T, CATEGORY);
     /** NEI's gui.overlay: over a recipe of the recipe screen, fill the open crafting grid with it (Shift: as many crafts as fit). */
-    public static final KeyMapping FILL = new KeyMapping("key.neiaddon.fill_grid", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_S, CATEGORY);
-    public static final KeyMapping HIDE = new KeyMapping("key.neiaddon.hide_bookmarks", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_B, CATEGORY);
+    public static final KeyMapping FILL = new KeyMapping("key.neiaddon.fill_grid", InputConstants.Type.KEYSYM, Keys.S, CATEGORY);
+    public static final KeyMapping HIDE = new KeyMapping("key.neiaddon.hide_bookmarks", InputConstants.Type.KEYSYM, Keys.B, CATEGORY);
 
     // NEI: world.highlight_tips = Numpad 0 (toggle). The position screen has no NEI key; it is unbound by default.
-    public static final KeyMapping HUD_TOGGLE = new KeyMapping("key.neiaddon.highlight_tips", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_KP_0, CATEGORY);
-    public static final KeyMapping HUD_POSITION = new KeyMapping("key.neiaddon.highlight_tips_position", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, CATEGORY);
+    public static final KeyMapping HUD_TOGGLE = new KeyMapping("key.neiaddon.highlight_tips", InputConstants.Type.KEYSYM, Keys.KP_0, CATEGORY);
+    public static final KeyMapping HUD_POSITION = new KeyMapping("key.neiaddon.highlight_tips_position", InputConstants.Type.KEYSYM, Keys.UNKNOWN, CATEGORY);
 
     // NEI's utility keys (world.dawn / noon / dusk / midnight / rain / heal, creative toggle): all unbound by default.
     // They send the matching command, so they work wherever the player may use it.
@@ -64,12 +63,12 @@ public final class CalcKeys {
 
     /** JEI's show-recipes keys ("key.jei.showRecipe", "key.jei.showRecipe2"); R when JEI has none. */
     public static boolean isShowRecipe(InputConstants.Key key) {
-        return jeiKey(key, "key.jei.showRecipe", GLFW.GLFW_KEY_R);
+        return jeiKey(key, "key.jei.showRecipe", Keys.R);
     }
 
     /** JEI's show-uses keys ("key.jei.showUses", "key.jei.showUses2"); U when JEI has none. */
     public static boolean isShowUses(InputConstants.Key key) {
-        return jeiKey(key, "key.jei.showUses", GLFW.GLFW_KEY_U);
+        return jeiKey(key, "key.jei.showUses", Keys.U);
     }
 
     /** The name of the key that shows recipes, for the hints; null when all of JEI's are unbound or on the mouse. */
@@ -116,7 +115,7 @@ public final class CalcKeys {
     private CalcKeys() {}
 
     private static KeyMapping unbound(String name) {
-        return new KeyMapping(name, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, CATEGORY);
+        return new KeyMapping(name, InputConstants.Type.KEYSYM, Keys.UNKNOWN, CATEGORY);
     }
 
     /** Every key mapping of the addon, for the loader to register. */
@@ -297,7 +296,7 @@ public final class CalcKeys {
         InputConstants.Key key = InputConstants.Type.KEYSYM.getOrCreate(event.getKeyCode());
         boolean shift = McCompat.shift();
         int code = event.getKeyCode();
-        if (!shift && McCompat.ctrl() && (code == GLFW.GLFW_KEY_C || code == GLFW.GLFW_KEY_X || code == GLFW.GLFW_KEY_D)) {
+        if (!shift && McCompat.ctrl() && (code == Keys.C || code == Keys.X || code == Keys.D)) {
             // NEI: Ctrl+C copies the name, Ctrl+X the id, Ctrl+D the ore dictionary names (here: tags); since #50 also
             // for fluids. A filled bucket stays an item: fluidIdOf only answers for the addon's own carriers.
             ItemStack copy = hoveredStack(screen);
@@ -306,8 +305,8 @@ public final class CalcKeys {
                 // a fluid or other JEI ingredient (chemical) carrier of one of our panels or of the tree; Ctrl+D stays
                 // "nothing copied", the bucket's or bottle's item tags say nothing about it. A chemical's id is the one
                 // JEI gives it (nothing is copied while JEI cannot say).
-                if (code != GLFW.GLFW_KEY_D) {
-                    String text = code == GLFW.GLFW_KEY_C ? FluidStacks.name(copy)
+                if (code != Keys.D) {
+                    String text = code == Keys.C ? FluidStacks.name(copy)
                         .getString()
                         : fluidId != null ? fluidId : JeiIngredients.resourceId(copy);
                     if (text != null) {
@@ -317,9 +316,9 @@ public final class CalcKeys {
                     }
                 }
             } else if (!copy.isEmpty()) {
-                String text = code == GLFW.GLFW_KEY_C ? FluidStacks.name(copy)
+                String text = code == Keys.C ? FluidStacks.name(copy)
                     .getString()
-                    : code == GLFW.GLFW_KEY_D ? tagsOf(copy)
+                    : code == Keys.D ? tagsOf(copy)
                         : BuiltInRegistries.ITEM.getKey(copy.getItem())
                             .toString();
                 Minecraft.getInstance().keyboardHandler.setClipboard(text);
@@ -329,17 +328,17 @@ public final class CalcKeys {
                 // no item under the mouse: a fluid of JEI's list or of a recipe slot, the same hit the A key
                 // bookmarks above; Ctrl+X gives the plain id (gtceu:molten_steel), and Ctrl+D copies nothing
                 JeiFluids.Hit fluid = JeiFluids.underMouse();
-                if (fluid != null && code != GLFW.GLFW_KEY_D) {
+                if (fluid != null && code != Keys.D) {
                     Minecraft.getInstance().keyboardHandler
-                        .setClipboard(code == GLFW.GLFW_KEY_C ? FluidStacks.name(fluid.carrier())
+                        .setClipboard(code == Keys.C ? FluidStacks.name(fluid.carrier())
                             .getString()
                             : FluidStacks.fluidIdOf(fluid.carrier()));
                     event.setCanceled(true);
                     return;
                 }
-                if (fluid == null && code != GLFW.GLFW_KEY_D) {
+                if (fluid == null && code != Keys.D) {
                     // any other JEI ingredient type (Mekanism chemicals, ...): name or id through JEI's own helper
-                    String other = copyAnyIngredient(code == GLFW.GLFW_KEY_C);
+                    String other = copyAnyIngredient(code == Keys.C);
                     if (other != null) {
                         Minecraft.getInstance().keyboardHandler.setClipboard(other);
                         event.setCanceled(true);

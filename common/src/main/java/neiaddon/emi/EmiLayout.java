@@ -26,6 +26,11 @@ final class EmiLayout implements EmiCompat.LayoutHooks {
     private final Field space;
     private final Field tx, ty, tw, th;
     private final Field search, emi, tree;
+    /** EmiConfig.emiConfigButtonVisibility and its HIDDEN value (null when this EMI has no such option). */
+    private final Field visibility;
+    /** EmiConfig.recipeTreeButtonVisibility, the sidebar's tree button (the addon's own tree replaces it); null when this EMI has none. */
+    private final Field treeVisibility;
+    private final Object hiddenValue;
 
     EmiLayout() throws ReflectiveOperationException {
         Class<?> manager = Class.forName(MANAGER);
@@ -41,6 +46,29 @@ final class EmiLayout implements EmiCompat.LayoutHooks {
         search = manager.getField("search");
         emi = manager.getField("emi");
         tree = manager.getField("tree");
+        Field v = null;
+        Object hidden = null;
+        try {
+            v = Class.forName("dev.emi.emi.config.EmiConfig")
+                .getField("emiConfigButtonVisibility");
+            for (Object c : v.getType()
+                .getEnumConstants()) {
+                if (c.toString()
+                    .equals("HIDDEN")) hidden = c;
+            }
+        } catch (ReflectiveOperationException e) {
+            v = null;
+        }
+        visibility = v;
+        Field tv = null;
+        try {
+            tv = Class.forName("dev.emi.emi.config.EmiConfig")
+                .getField("recipeTreeButtonVisibility");
+        } catch (ReflectiveOperationException e) {
+            tv = null;
+        }
+        treeVisibility = tv;
+        hiddenValue = hidden;
         for (Field f : new Field[] { search, emi, tree }) {
             if (!AbstractWidget.class.isAssignableFrom(f.getType())) throw new NoSuchFieldException(f.getName() + " is not a widget");
         }
@@ -75,6 +103,30 @@ final class EmiLayout implements EmiCompat.LayoutHooks {
             if (r != null) out.add(r);
         }
         return out;
+    }
+
+    @Override
+    public void hideSettingsButton() {
+        // EMI sets the widget's visibility from this option every frame, so the option itself is set (in memory;
+        // EMI writes its file only when its own settings change)
+        try {
+            if (hiddenValue == null) return;
+            if (visibility != null && visibility.get(null) != hiddenValue) visibility.set(null, hiddenValue);
+            if (treeVisibility != null && treeVisibility.get(null) != hiddenValue) treeVisibility.set(null, hiddenValue);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
+    public Rect2i firstSlot() {
+        try {
+            AbstractWidget w = (AbstractWidget) emi.get(null);
+            if (w == null || w.getWidth() <= 0 || w.getHeight() <= 0) return null;
+            return new Rect2i(w.getX(), w.getY(), w.getWidth(), w.getHeight());
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** A widget kept in one of EMI's static fields, or null when it is missing or hidden. */

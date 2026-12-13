@@ -6,7 +6,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -16,7 +15,6 @@ import neiaddon.config.ConfigSpec;
 import neiaddon.event.EventPriority;
 import neiaddon.event.ScreenEvent;
 import neiaddon.event.SubscribeEvent;
-import org.lwjgl.glfw.GLFW;
 
 /**
  * This addon's settings, drawn and laid out like NEI's options screen ({@code GuiOptionList}): a column of at most 320
@@ -63,7 +61,7 @@ public final class NeiSettings extends Screen {
     private static final ResourceLocation BTN_OFF = ResourceLocation.parse("minecraft:widget/button_disabled");
 
     private enum Kind {
-        PAGE, ACTION, TOGGLE, NUMBER, CHOICE, COLOR, ICONS, JEI_TOGGLE, JEI_CHOICE, JEI_TEXT, HEADER
+        PAGE, ACTION, TOGGLE, NUMBER, CHOICE, COLOR, ICONS, JEI_TOGGLE, JEI_CHOICE, JEI_TEXT, HEADER, SEARCH
     }
 
     /** One icon button of an icon row: its name (the tooltip), the yes/no it sets and where its picture is on the sheet. */
@@ -87,6 +85,8 @@ public final class NeiSettings extends Screen {
         List<Icon> icons;
         /** JEI's config value of a JEI_ entry (read live, never cached); null for the other kinds. */
         Object jei;
+        /** The second button of a row that holds two half-width buttons (the grid at the foot of the main page). */
+        Entry mate;
         /** Text typed into a JEI_TEXT field that JEI refused, shown until it is fixed. */
         String edit;
         /** A JEI_TEXT field whose text JEI refused: its outline is red. */
@@ -101,11 +101,103 @@ public final class NeiSettings extends Screen {
 
     private static final class Page {
 
+        final String id;
         final String title;
         final List<Entry> entries = new ArrayList<>();
+        /** The search page: every setting of the NEI pages, and the field that narrows them down. */
+        List<Entry> all;
+        Entry search;
+        /** The root page's own rows, shown while the search field is empty (the field sits above them). */
+        List<Entry> home;
+        /** Which tip key the next entry takes ({@code tip} when null). */
+        private String nextTip;
 
-        Page(String title) {
-            this.title = title;
+        Page(String id) {
+            this.id = id;
+            String k = "neiaddon.options.page." + id;
+            this.title = Lang.get(k);
+        }
+
+        private String key(String entry) {
+            return "neiaddon.options." + id + "." + entry;
+        }
+
+        private String tipOf(String entry) {
+            String k = key(entry) + "." + (nextTip == null ? "tip" : nextTip);
+            nextTip = null;
+            return Lang.has(k) ? Lang.get(k) : "";
+        }
+
+        private String[] namesOf(String entry, String[] names) {
+            String[] out = new String[names.length];
+            for (int i = 0; i < names.length; i++) out[i] = Lang.get(key(entry) + "." + names[i]);
+            return out;
+        }
+
+        private static String word(String w) {
+            String k = "neiaddon.options.word." + w;
+            return Lang.get(k);
+        }
+
+        /** Collects the settings of {@code from} and the pages under it, each once. */
+        static void collect(Page from, List<Entry> out) {
+            for (Entry e : from.entries) {
+                if (e.kind == Kind.PAGE) collect(e.page, out);
+                else if (e.value != null || e.icons != null) {
+                    if (!out.contains(e)) out.add(e);
+                }
+            }
+        }
+
+        /** A search page over {@code root}: the field first, then the settings whose name, tip or value names hold every word typed. */
+        static Page searchPage(Page root) {
+            Page p = new Page("search");
+            p.all = new ArrayList<>();
+            collect(root, p.all);
+            p.search = new Entry(Kind.SEARCH, "", "");
+            p.refilter("");
+            return p;
+        }
+
+        /** Puts the search field above this page's rows: typing swaps the rows for the matching settings. */
+        Page searchable() {
+            all = new ArrayList<>();
+            collect(this, all);
+            search = new Entry(Kind.SEARCH, "", "");
+            home = new ArrayList<>(entries);
+            refilter("");
+            return this;
+        }
+
+        /** Pairs the rows from {@code start} on into rows of two half-width buttons (an odd last one keeps its full row). */
+        Page grid(int start) {
+            List<Entry> rows = new ArrayList<>(entries.subList(start, entries.size()));
+            while (entries.size() > start) entries.remove(entries.size() - 1);
+            for (int i = 0; i < rows.size(); i += 2) {
+                Entry a = rows.get(i);
+                if (i + 1 < rows.size()) a.mate = rows.get(i + 1);
+                entries.add(a);
+            }
+            return this;
+        }
+
+        void refilter(String query) {
+            entries.clear();
+            entries.add(search);
+            String[] words = query.toLowerCase(java.util.Locale.ROOT).trim().split("\\s+");
+            if (words.length == 1 && words[0].isEmpty()) {
+                if (home != null) entries.addAll(home);
+                return;
+            }
+            for (Entry e : all) {
+                StringBuilder hay = new StringBuilder(e.label).append(' ').append(e.tip);
+                if (e.names != null) for (String n : e.names) hay.append(' ').append(n);
+                if (e.icons != null) for (Icon i : e.icons) hay.append(' ').append(i.name());
+                String h = hay.toString().toLowerCase(java.util.Locale.ROOT);
+                boolean hit = true;
+                for (String w : words) if (!h.contains(w)) hit = false;
+                if (hit) entries.add(e);
+            }
         }
 
         private Entry add(Kind kind, String label, String tip) {
@@ -114,34 +206,40 @@ public final class NeiSettings extends Screen {
             return e;
         }
 
+        /** The next entry shows the tip {@code <entry>.<suffix>} instead of {@code <entry>.tip}. */
+        Page tip(String suffix) {
+            nextTip = suffix;
+            return this;
+        }
+
         Page sub(Page child) {
             add(Kind.PAGE, child.title, "").page = child;
             return this;
         }
 
-        Page action(String label, String tip, Runnable run) {
-            add(Kind.ACTION, label, tip).action = run;
+        Page action(String id, Runnable run) {
+            add(Kind.ACTION, Lang.get(key(id)), tipOf(id)).action = run;
             return this;
         }
 
-        Page toggle(String label, String tip, ConfigSpec.BooleanValue v, String off, String on) {
-            Entry e = add(Kind.TOGGLE, label, tip);
+        Page toggle(String id, ConfigSpec.BooleanValue v, String off, String on) {
+            Entry e = add(Kind.TOGGLE, Lang.get(key(id)), tipOf(id));
             e.value = v;
-            e.names = new String[] { off, on };
+            e.names = new String[] { word(off), word(on) };
             e.prefixed = true;
             return this;
         }
 
-        Page toggle(String label, String tip, ConfigSpec.BooleanValue v) {
-            return toggle(label, tip, v, "No", "Yes");
+        Page toggle(String id, ConfigSpec.BooleanValue v) {
+            return toggle(id, v, "no", "yes");
         }
 
-        Page enabled(String label, String tip, ConfigSpec.BooleanValue v) {
-            return toggle(label, tip, v, "Disabled", "Enabled");
+        Page enabled(String id, ConfigSpec.BooleanValue v) {
+            return toggle(id, v, "disabled", "enabled");
         }
 
-        Page number(String label, String tip, ConfigSpec.IntValue v, int min, int max) {
-            Entry e = add(Kind.NUMBER, label, tip);
+        Page number(String id, ConfigSpec.IntValue v, int min, int max) {
+            Entry e = add(Kind.NUMBER, Lang.get(key(id)), tipOf(id));
             e.value = v;
             e.min = min;
             e.max = max;
@@ -150,10 +248,10 @@ public final class NeiSettings extends Screen {
         }
 
         /** A choice with its name on the left, the chosen value as a button on the right. */
-        Page choice(String label, String tip, ConfigSpec.IntValue v, String... names) {
-            Entry e = add(Kind.CHOICE, label, tip);
+        Page choice(String id, ConfigSpec.IntValue v, String... names) {
+            Entry e = add(Kind.CHOICE, Lang.get(key(id)), tipOf(id));
             e.value = v;
-            e.names = names;
+            e.names = namesOf(id, names);
             e.min = 0;
             e.max = names.length - 1;
             e.prefixed = true;
@@ -161,17 +259,17 @@ public final class NeiSettings extends Screen {
         }
 
         /** A choice that is one full-width button showing the chosen value. */
-        Page cycle(String tip, ConfigSpec.IntValue v, String... names) {
-            Entry e = add(Kind.CHOICE, "", tip);
+        Page cycle(String id, ConfigSpec.IntValue v, String... names) {
+            Entry e = add(Kind.CHOICE, "", tipOf(id));
             e.value = v;
-            e.names = names;
+            e.names = namesOf(id, names);
             e.min = 0;
             e.max = names.length - 1;
             return this;
         }
 
-        Page color(String label, String tip, ConfigSpec.IntValue v) {
-            Entry e = add(Kind.COLOR, label, tip);
+        Page color(String id, ConfigSpec.IntValue v) {
+            Entry e = add(Kind.COLOR, Lang.get(key(id)), tipOf(id));
             e.value = v;
             e.min = 0;
             e.max = 0xFFFFFF;
@@ -179,8 +277,8 @@ public final class NeiSettings extends Screen {
             return this;
         }
 
-        Page icons(String label, String tip, Icon... icons) {
-            Entry e = add(Kind.ICONS, label, tip);
+        Page icons(String id, Icon... icons) {
+            Entry e = add(Kind.ICONS, Lang.get(key(id)), tipOf(id));
             e.icons = List.of(icons);
             e.prefixed = true;
             return this;
@@ -205,128 +303,167 @@ public final class NeiSettings extends Screen {
     // ---------------------------------------------------------------- the pages (NEI's structure)
 
     private static Page root(Screen[] holder) {
-        Page highlight = new Page("Highlight Tooltips")
-            .toggle("Highlight Tooltips", "Show the name of the block under the crosshair. Toggle in game with Numpad 0.", AddonConfig.HUD_ENABLED, "Hidden", "Shown")
-            .number("Horizontal Position", "0 (left) to 10000 (right). Easier: use the Move Highlight Tooltips key.", AddonConfig.HUD_X, 0, 10000)
-            .number("Vertical Position", "0 (top) to 10000 (bottom).", AddonConfig.HUD_Y, 0, 10000)
-            .toggle("Show Mod Name", "Extra (not in NEI).", AddonConfig.HUD_SHOW_MOD)
-            .toggle("Show Registry ID", "Extra (not in NEI).", AddonConfig.HUD_SHOW_ID);
-        Page bookmarks = new Page("Bookmarks Panel")
-            .toggle("Bookmarks Panel Visibility", "Show the bookmark panel. The bookmarks key and the bookmarks button in JEI's button row switch it too.", AddonConfig.BM_VISIBLE,
-                "Hidden", "Visible")
-            .toggle("World Specific", "Keep a bookmark list for every world and server.", AddonConfig.BM_WORLD_SPECIFIC)
-            .toggle("REI Style Animation in Bookmarks", "Slide bookmarks to their new place when the panel rearranges.", AddonConfig.BM_ANIMATION)
-            .choice("Show Recipe Tooltips in Bookmarks", "When a bookmarked recipe shows its picture in the tooltip. Horizontal view is a group's default view, vertical view is the todo-list view (groups made from a recipe tree).",
-                AddonConfig.BM_TOOLTIP_MODE, "None", "In Horizontal View", "In Vertical View", "Always")
-            .choice("Show Recipe Marker", "How recipe results are marked: the first result only, every result with an R, or a tinted background.", AddonConfig.BM_MARKER_MODE, "First Result", "Every Result (R)", "Background")
-            .number("Chain Tooltip Rows", "Most rows of icons in a group's crafting chain tooltip. 0 = no limit. Extra (not in NEI: its Max Vertical Tooltip Rows is for named lists this addon does not have).", AddonConfig.BM_TIP_ROWS, 0, 50)
-            .toggle("JEI's Bookmark Button Fills This Panel", "What JEI's own bookmark button (on each recipe) and bookmark key add goes into this panel instead of JEI's own list; a recipe shows as its result with the recipe type's icon (hold Shift for the recipe), an item as a plain bookmark. Extra (not in NEI).", AddonConfig.BM_JEI_BOOKMARKS)
-            .toggle("Warn About JEI++", "On joining a world, a chat message says that JEI++ is installed and clashes with this addon (its recipe buttons sit on ours, and it changes JEI's bookmarks). Extra (not in NEI).", AddonConfig.WARN_JEI_PLUS_PLUS)
-            .number("Panel Margin Top", "Extra space above the bookmark panel in pixels. The panel already moves out of the way of other mods' buttons and areas it can find; use this for one that draws on the screen without telling anyone. Extra (not in NEI).", AddonConfig.BM_MARGIN_TOP, 0, 400)
-            .number("Panel Margin Left", "Extra space left of the bookmark panel in pixels. Extra (not in NEI).", AddonConfig.BM_MARGIN_LEFT, 0, 400)
-            .number("Bookmark Scale", "Size of the bookmark slots in percent (50 to 100). Smaller fits more bookmarks, and bigger crafting chains, on one page. Extra (not in NEI).", AddonConfig.BM_SCALE, 50, 100)
-            .color("Recipe Marker Color", "Color of the R and xN markers.", AddonConfig.BM_MARKER_COLOR)
-            .toggle("Show Handler Icon", "Show the recipe type's icon instead of the R marker.", AddonConfig.BM_HANDLER_ICON)
-            .number("Handler Icon Scale", "Size of the recipe type's icon in the corner of a bookmark, in percent (50 to 200). Extra (not in NEI).", AddonConfig.BM_HANDLER_ICON_SCALE, 50, 200)
-            .toggle("Bookmark Items With Recipe", "Pressing the bookmarks key over an item inside a recipe of JEI's recipe screen saves that recipe with the item; its tooltip then shows the recipe.", AddonConfig.BM_ITEMS_WITH_RECIPE)
-            .toggle("Bookmark Recipe With Count", "A recipe saved with Shift + the bookmarks key starts with a count of one run. Off: it starts without a count (Ctrl + Shift saves it with one).", AddonConfig.BM_RECIPE_WITH_COUNT)
-            .toggle("Highlight Chain Items", "Tint the items still needed by the crafting trees in crafting mode (crafting tree toolbar) in storage you open. Extra (not in NEI).", AddonConfig.HIGHLIGHT_CHAIN)
-            .toggle("Tree Zoom without Ctrl", "Zoom the crafting tree with the plain wheel. Off: Ctrl + wheel zooms the crafting tree and the wheel scrolls it.", AddonConfig.TREE_ZOOM_WITHOUT_CTRL)
-            .toggle("Compact Fluid Amounts", "Short fluid amounts in slots: 500mB, then buckets from 1000 mB (2.5B). Off: millibuckets up to 9999 (2500mB), which can run into the next slot. Extra (not in NEI).",
-                AddonConfig.FLUID_COMPACT);
-        Page craftables = new Page("Craftables Panel")
-            .enabled("Craftables Panel Visibility", "What the open container can craft from your inventory, above the quantity field.", AddonConfig.CRAFTABLES_ENABLED)
-            .number("Rows", "How many rows the panel shows (scroll for more).", AddonConfig.CRAFTABLES_ROWS, 1, 5)
-            .toggle("Show Favorites Only", "Only list items whose favorite recipe can be crafted.", AddonConfig.CRAFTABLES_FAVORITES_ONLY);
-        Page zoom = new Page("Item Zoom Panel")
-            .enabled("Item Zoom Panel Visibility", "Draw the hovered item large beside the inventory.", AddonConfig.ZOOM_ENABLED)
-            .enabled("NEI Overlays Only", "Zoom items only from the JEI ingredient and bookmark list overlays.", AddonConfig.ZOOM_OVERLAYS_ONLY)
-            .enabled("Show Only Solid Items", "Only zoom blocks that are solid.", AddonConfig.ZOOM_ONLY_SOLID)
-            .choice("Preferred Side", "Auto prefers the side whose panel holds fewer items. Left and Right always prefer that side. The zoom moves to the other side when the cursor is over the preferred one.", AddonConfig.ZOOM_SIDE, "Auto", "Left", "Right")
-            .enabled("Display Help Text", "Display name \"Item Zoom\" and the hotkey to toggle it below the zoomed item.", AddonConfig.ZOOM_HELP)
-            .number("Zoom Amount", "Set lower amount to make the item zoom less (0 to 1000).", AddonConfig.ZOOM_AMOUNT, 0, 1000)
-            .toggle("Display Name", "Show the item name below the zoomed item.", AddonConfig.ZOOM_NAME, "Hide", "Show")
-            .color("Display Name Color", "Color of the item name.", AddonConfig.ZOOM_NAME_COLOR);
-        Page recipes = new Page("Recipes GUI")
-            .toggle("Recipe Search Field", "A search field under JEI's recipe screen that filters the recipes shown. < ingredient, > result, ^ catalyst, | or, - not, @mod, #tooltip, $tag, &id. Extra (not in NEI).",
-                AddonConfig.RECIPE_SEARCH)
-            .toggle("Scroll To Pick Favorite Result", "Mouse wheel over a recipe's heart picks which of its results to favorite. Off: the heart uses the first result; Shift+F over a result slot favorites that one.",
-                AddonConfig.HEART_SCROLL_RESULT)
-            .toggle("Highlight Present Item", "Tint the ingredients of a recipe that are in your inventory.", AddonConfig.HIGHLIGHT_PRESENT);
-        Page favorites = new Page("Favorites")
-            .toggle("Show Recipe Tooltips in Right Panel", "Show an item's favorite recipe in a box beside its tooltip in JEI's item list, lookup history and the craftables panel (that one shows the recipe it crafts the item with).", AddonConfig.RECIPE_TIP_LIST)
-            .toggle("Show Recipe Tooltips in Recipe Gui", "The same for items of JEI's recipe screen.", AddonConfig.RECIPE_TIP_GUI)
-            .number("Depth", "How many levels a saved recipe tree goes down.", AddonConfig.FAVORITES_DEPTH, 0, 100)
-            .toggle("Generate Single-Recipe Favorites", "An item with exactly one recipe uses it as its favorite when it has none of its own. Used by Shift+A, Shift+F and recipe trees.",
-                AddonConfig.FAVORITES_AUTO);
-        Page history = new Page("History Panel")
-            .toggle("History As Wide As Preferred Side", "Keeps JEI's lookup history as wide as the panel on its side: the item list on the right, the bookmark panel on the left. Overwrites JEI's history column setting. Extra (not in NEI).",
-                AddonConfig.HISTORY_MATCH_LIST);
-        Page inventory = new Page("Inventory")
-            .cycle("Recipe Mode: no utility buttons. Utility Mode: the buttons picked under Utilities. Cheat Mode: all of them, and a click on an item (JEI's list or the bookmark panel) gives it, as with JEI's cheat mode. The buttons send commands and giving needs cheat rights, so the server must let you use them.",
-                AddonConfig.CHEAT_MODE, "Recipe Mode", "Utility Mode", "Cheat Mode")
-            .icons("Utilities", "Select features for utility mode",
-                new Icon("Time", AddonConfig.UTIL_TIME, UtilityBar.Kind.NOON.u, UtilityBar.Kind.NOON.v),
-                new Icon("Rain", AddonConfig.UTIL_RAIN, UtilityBar.Kind.RAIN.u, UtilityBar.Kind.RAIN.v),
-                new Icon("Heal", AddonConfig.UTIL_HEAL, UtilityBar.Kind.HEAL.u, UtilityBar.Kind.HEAL.v),
-                new Icon("Gamemode", AddonConfig.UTIL_GAMEMODE, UtilityBar.Kind.GAMEMODE.u, UtilityBar.Kind.GAMEMODE.v))
-            .icons("Gamemodes", "Select the gamemodes to cycle through",
-                new Icon("Creative", AddonConfig.GM_CREATIVE, UtilityBar.CREATIVE_ICON[0], UtilityBar.CREATIVE_ICON[1]),
-                new Icon("Adventure", AddonConfig.GM_ADVENTURE, UtilityBar.ADVENTURE_ICON[0], UtilityBar.ADVENTURE_ICON[1]))
+        Page highlight = new Page("highlight")
+            .toggle("highlight_tooltips", AddonConfig.HUD_ENABLED, "hidden", "shown")
+            .number("horizontal_position", AddonConfig.HUD_X, 0, 10000)
+            .number("vertical_position", AddonConfig.HUD_Y, 0, 10000)
+            .toggle("show_mod_name", AddonConfig.HUD_SHOW_MOD)
+            .toggle("show_registry_id", AddonConfig.HUD_SHOW_ID);
+        Page bookmarks = new Page("bookmarks")
+            .toggle("bookmarks_panel_visibility", AddonConfig.BM_VISIBLE, "hidden", "visible")
+            .toggle("world_specific", AddonConfig.BM_WORLD_SPECIFIC)
+            .toggle("rei_style_animation_in_bookmarks", AddonConfig.BM_ANIMATION)
+            .choice("show_recipe_tooltips_in_bookmarks", AddonConfig.BM_TOOLTIP_MODE, "none", "in_horizontal_view", "in_vertical_view", "always")
+            .choice("show_recipe_marker", AddonConfig.BM_MARKER_MODE, "first_result", "every_result_r", "background")
+            .number("chain_tooltip_rows", AddonConfig.BM_TIP_ROWS, 0, 50)
+            .toggle("jeis_bookmark_button_fills_this_panel", AddonConfig.BM_JEI_BOOKMARKS)
+            .toggle("warn_about_jei_plus_plus", AddonConfig.WARN_JEI_PLUS_PLUS)
+            .number("panel_margin_top", AddonConfig.BM_MARGIN_TOP, 0, 400)
+            .number("panel_margin_left", AddonConfig.BM_MARGIN_LEFT, 0, 400)
+            .number("bookmark_scale", AddonConfig.BM_SCALE, 50, 100)
+                        .color("recipe_marker_color", AddonConfig.BM_MARKER_COLOR)
+            .toggle("show_handler_icon", AddonConfig.BM_HANDLER_ICON)
+            .number("handler_icon_scale", AddonConfig.BM_HANDLER_ICON_SCALE, 50, 200)
+            .toggle("bookmark_items_with_recipe", AddonConfig.BM_ITEMS_WITH_RECIPE)
+            .toggle("bookmark_recipe_with_count", AddonConfig.BM_RECIPE_WITH_COUNT)
+            .toggle("highlight_chain_items", AddonConfig.HIGHLIGHT_CHAIN)
+            .toggle("tree_zoom_without_ctrl", AddonConfig.TREE_ZOOM_WITHOUT_CTRL)
+            .toggle("compact_fluid_amounts", AddonConfig.FLUID_COMPACT);
+        Page craftables = new Page("craftables")
+            .enabled("craftables_panel_visibility", AddonConfig.CRAFTABLES_ENABLED)
+            .number("rows", AddonConfig.CRAFTABLES_ROWS, 1, 5)
+            .toggle("show_favorites_only", AddonConfig.CRAFTABLES_FAVORITES_ONLY);
+        Page zoom = new Page("zoom")
+            .enabled("item_zoom_panel_visibility", AddonConfig.ZOOM_ENABLED)
+            .enabled("nei_overlays_only", AddonConfig.ZOOM_OVERLAYS_ONLY)
+            .enabled("show_only_solid_items", AddonConfig.ZOOM_ONLY_SOLID)
+            .choice("preferred_side", AddonConfig.ZOOM_SIDE, "auto", "left", "right")
+            .enabled("display_help_text", AddonConfig.ZOOM_HELP)
+            .number("zoom_amount", AddonConfig.ZOOM_AMOUNT, 0, 1000)
+            .toggle("display_name", AddonConfig.ZOOM_NAME, "hide", "show")
+            .color("display_name_color", AddonConfig.ZOOM_NAME_COLOR);
+        Page recipes = new Page("recipes")
+            .toggle("recipe_search_field", AddonConfig.RECIPE_SEARCH)
+            .toggle("favorite_recipes_first", AddonConfig.RECIPE_SORT_FAVORITES)
+            .toggle("craftable_recipes_first", AddonConfig.RECIPE_SORT_CRAFTABLE)
+            .toggle("scroll_to_pick_favorite_result", AddonConfig.HEART_SCROLL_RESULT)
+            .toggle("highlight_present_item", AddonConfig.HIGHLIGHT_PRESENT);
+        Page favorites = new Page("favorites")
+            .toggle("show_recipe_tooltips_in_right_panel", AddonConfig.RECIPE_TIP_LIST)
+            .toggle("show_recipe_tooltips_in_recipe_gui", AddonConfig.RECIPE_TIP_GUI)
+            .number("depth", AddonConfig.FAVORITES_DEPTH, 0, 100)
+            .toggle("generate_single_recipe_favorites", AddonConfig.FAVORITES_AUTO);
+        Page history = new Page("history")
+            .toggle("history_as_wide_as_preferred_side", AddonConfig.HISTORY_MATCH_LIST);
+        Page inventory = new Page("inventory")
+            .cycle("cheat_mode", AddonConfig.CHEAT_MODE, "recipe_mode", "utility_mode", "cheat_mode")
+            .icons("utilities",
+                new Icon(Lang.get("neiaddon.options.inventory.utilities.time"), AddonConfig.UTIL_TIME, UtilityBar.Kind.NOON.u, UtilityBar.Kind.NOON.v),
+                new Icon(Lang.get("neiaddon.options.inventory.utilities.rain"), AddonConfig.UTIL_RAIN, UtilityBar.Kind.RAIN.u, UtilityBar.Kind.RAIN.v),
+                new Icon(Lang.get("neiaddon.options.inventory.utilities.heal"), AddonConfig.UTIL_HEAL, UtilityBar.Kind.HEAL.u, UtilityBar.Kind.HEAL.v),
+                new Icon(Lang.get("neiaddon.options.inventory.utilities.gamemode"), AddonConfig.UTIL_GAMEMODE, UtilityBar.Kind.GAMEMODE.u, UtilityBar.Kind.GAMEMODE.v))
+            .icons("gamemodes",
+                new Icon(Lang.get("neiaddon.options.inventory.gamemodes.creative"), AddonConfig.GM_CREATIVE, UtilityBar.CREATIVE_ICON[0], UtilityBar.CREATIVE_ICON[1]),
+                new Icon(Lang.get("neiaddon.options.inventory.gamemodes.adventure"), AddonConfig.GM_ADVENTURE, UtilityBar.ADVENTURE_ICON[0], UtilityBar.ADVENTURE_ICON[1]))
             .sub(bookmarks)
             .sub(recipes)
             .sub(history)
             .sub(craftables)
             .sub(zoom)
             .sub(favorites)
-            .toggle("Show Hotkeys Help Text", "Show \"Hold ALT for hotkeys\" in item tooltips. Alt still shows the keys.", AddonConfig.HOTKEYS_HELP)
-            .toggle("Show Hotkeys", "List the keys that work on an item in its tooltip while Alt is held.", AddonConfig.SHOW_HOTKEYS)
-            .toggle("Show Item Quantity Widget", "The quantity field above the JEI item list.", AddonConfig.QUANTITY_WIDGET)
-            .enabled("Autocrafting", "Allow autocrafting of bookmarked recipes and craftables.", AddonConfig.AUTOCRAFTING)
-            .enabled("Collapsible Item Groups", "Families of items (wool colours, spawn eggs, potions...) show as one entry in JEI's item list; Alt+click opens or closes a group, also during a search, where the list changes right away. The groups are in config/neiaddon/collapsibleitems.cfg. While a group is closed its other items are out of JEI's list. During a search the shown entry is the first of its items that matches the search. A group shows open while your search's results are all from that one group. Not with EMI, which shows its own item list.", AddonConfig.COLLAPSIBLE_ITEMS)
-            .enabled("Subsets", "The Subsets button and menu next to the N button (or at the top of the screen). Off hides both.", AddonConfig.SUBSETS)
-            .choice("Subsets Widget Position", "Bottom: the S button next to N. Top: an Item Subsets button at the top centre of the screen (the S button when there is no room above the window).",
-                AddonConfig.SUBSETS_POSITION, "Bottom", "Top")
-            .enabled("Restore Inventory Layout", "After autocrafting, move the items that were in your inventory back to the slots they were in before (one checked click at a time, after the grid is emptied). Crafted items stay where they landed; items that were used up leave their slot as it is. Extra (not in NEI).", AddonConfig.AUTOCRAFTING_RESTORE)
-            .number("Autocrafting Speed", "The most crafts autocrafting asks for in one tick. 0 = no limit. A lower number crafts slower but is lighter on the server. It works on every crafting path (the server's fast path, AE2 terminals, clicks). When it crafts by clicks (a server without this addon, or a recipe the server's fast path can't do), a number below 64 fills the grid one set at a time, which is much slower. A server owner can also limit autocrafting time per tick in neiaddon-server.toml. Extra (not in NEI).", AddonConfig.AUTOCRAFTING_SPEED, 0, 4096)
-            .toggle("Release Note in Chat", "On joining a world, a chat message asks you to report issues with this release on GitHub. Its [Turn off this message] link turns this off. Extra (not in NEI).", AddonConfig.RELEASE_NOTE)
-            .toggle("EMI Note in Chat", "With EMI installed, on joining a world, a chat message asks you to report anything missing or off with EMI on GitHub. Its [Turn off this message] link turns this off. Extra (not in NEI).", AddonConfig.EMI_NOTE)
-            .enabled("Item Untranslator", "Also find items by their English name when the game is not in English. Applies after the next JEI reload.", AddonConfig.UNTRANSLATE)
-            .number("Item Quantity", "Amount for \"with count\" actions and the Ctrl+Alt+scroll step. 0 = one stack.", AddonConfig.ITEM_QUANTITY, 0,
+            .toggle("show_hotkeys_help_text", AddonConfig.HOTKEYS_HELP)
+            .toggle("show_hotkeys", AddonConfig.SHOW_HOTKEYS)
+            .toggle("show_item_quantity_widget", AddonConfig.QUANTITY_WIDGET)
+            .enabled("autocrafting", AddonConfig.AUTOCRAFTING)
+            .tip("tip_emi")
+            .enabled("collapsible_item_groups", AddonConfig.COLLAPSIBLE_ITEMS)
+            .enabled("subsets", AddonConfig.SUBSETS)
+            .choice("subsets_widget_position", AddonConfig.SUBSETS_POSITION, "bottom", "top")
+            .enabled("restore_inventory_layout", AddonConfig.AUTOCRAFTING_RESTORE)
+            .number("autocrafting_speed", AddonConfig.AUTOCRAFTING_SPEED, 0, 4096)
+            .toggle("release_note_in_chat", AddonConfig.RELEASE_NOTE)
+            .toggle("emi_note_in_chat", AddonConfig.EMI_NOTE)
+            .toggle("ftb_sidebar_left", AddonConfig.FTB_MOVE)
+            .toggle("ftb_cheat_hidden", AddonConfig.FTB_ABSORB)
+            .enabled("item_untranslator", AddonConfig.UNTRANSLATE)
+            .number("item_quantity", AddonConfig.ITEM_QUANTITY, 0,
                 Integer.MAX_VALUE);
-        Page world = new Page("World").sub(highlight);
-        Page dumps = new Page("Data Dumps")
-            .action("Dump Items", "", DataDumps::items)
-            .action("Dump Blocks", "", DataDumps::blocks)
-            .action("Dump Potion Effects", "", DataDumps::effects)
-            .action("Dump Potions", "", DataDumps::potions)
-            .action("Dump Entities", "", DataDumps::entities)
-            .action("Dump Enchantments (in a world)", "", DataDumps::enchantments)
-            .action("Dump Biomes (in a world)", "", DataDumps::biomes)
-            .action("Dump JEI Item List (in a world)", "", DataDumps::jeiItems);
-        Page tools = new Page("Tools").sub(dumps);
-        Page base = new Page("NEI Options").sub(inventory)
-            .action("KeyBindings", "Configure NEI key bindings in the Minecraft controls screen", () -> {
-                Minecraft mc = Minecraft.getInstance();
-                McCompat.setScreen(new KeyBindsScreen(holder[0], mc.options));
-            })
+        Page world = new Page("world").sub(highlight);
+        Page dumps = new Page("dumps")
+            .action("dump_items", DataDumps::items)
+            .action("dump_blocks", DataDumps::blocks)
+            .action("dump_potion_effects", DataDumps::effects)
+            .action("dump_potions", DataDumps::potions)
+            .action("dump_entities", DataDumps::entities)
+            .action("dump_enchantments", DataDumps::enchantments)
+            .action("dump_biomes", DataDumps::biomes)
+            .action("dump_jei_item_list", DataDumps::jeiItems);
+        Page tools = new Page("tools").sub(dumps);
+        Page share = new Page("share")
+            .action("copy", () -> say(SettingsShare.copy()))
+            .action("paste", () -> say(SettingsShare.paste()));
+        for (int slot = 1; slot <= SettingsShare.SLOTS; slot++) {
+            int n = slot;
+            share.action("save_" + n, () -> say(SettingsShare.save(n)));
+            share.action("load_" + n, () -> say(SettingsShare.load(n)));
+        }
+        Page base = new Page("main").sub(inventory)
             .sub(world)
             .sub(tools);
+        int gridStart = base.entries.size();
+        base.sub(share);
         // #45: the "JEI Options" row itself only shows when JEI's own settings can actually be read
         // (no JEI installed, or no world yet: the row used to sit there and its click did nothing)
-        if (JeiSettings.available()) base.action("JEI Options", "JEI's own settings. Only in a world. Extra (not in NEI).", () -> {
+        // #61: with EMI installed, EMI's settings get a row too (or the only row), and with both a small menu picks one
+        Runnable openJei = () -> {
+            // a config GUI mod registered for JEI (mezz's): its screen is the one JEI's own wrench used to open
+            Screen nativeScreen = JeiSettings.nativeScreen(holder[0]);
+            if (nativeScreen != null) {
+                McCompat.setScreen(nativeScreen);
+                return;
+            }
             List<JeiSettings.Category> categories = JeiSettings.categories();
             if (categories.isEmpty()) return;
             // one page in JEI's own order, each category under its title
-            Page jeiPage = new Page("JEI Options");
+            Page jeiPage = new Page("jei");
             for (JeiSettings.Category category : categories) {
                 jeiPage.header(category.title());
                 for (Object value : category.values()) jeiPage.jei(value);
             }
             McCompat.setScreen(new NeiSettings(holder[0], jeiPage));
-        });
-        return base.action("Report Issues", "Opens the NEI Features for JEI issue tracker on GitHub in your browser (after a confirmation), to report a bug or ask for something. Extra (not in NEI).",
+        };
+        boolean emiRow = false;
+        emiRow = EmiCompat.installed();
+        switch (viewerRows(JeiSettings.available(), emiRow)) {
+            case JEI -> base.action("jei_options", openJei);
+            case EMI -> base.action("emi_options", () -> EmiCompat.openSettings(holder[0]));
+            case BOTH -> base.sub(new Page("viewer").action("jei", openJei)
+                .action("emi", () -> EmiCompat.openSettings(holder[0])));
+            default -> {}
+        }
+        if (GuideLink.available()) base.action("guide", GuideLink::open);
+        base.action("report_issues",
             () -> net.minecraft.client.gui.screens.ConfirmLinkScreen.confirmLinkNow(holder[0], ReleaseNote.URL));
+        return base.grid(gridStart).searchable();
+    }
+
+    /** Which recipe viewer rows the main page shows (#61): one per viewer that has settings, a menu when both do. */
+    enum Viewers { NONE, JEI, EMI, BOTH }
+
+    static Viewers viewerRows(boolean jei, boolean emi) {
+        return jei ? (emi ? Viewers.BOTH : Viewers.JEI) : emi ? Viewers.EMI : Viewers.NONE;
+    }
+
+    /** For the driver's checks: the class of the settings screen a config GUI mod gives JEI, "none" without one. */
+    public static String jeiNativeScreen() {
+        Screen s = JeiSettings.nativeScreen(null);
+        return s == null ? "none" : s.getClass()
+            .getName();
+    }
+
+    /** For the driver's checks: the rows {@link #viewerRows} gives when the viewers named in {@code have} ("jei", "emi") are there. */
+    public static String viewerRowsName(String have) {
+        return viewerRows(have.contains("jei"), have.contains("emi")).name();
     }
 
     /** The settings screen, for the loader's mod list button. */
@@ -338,11 +475,29 @@ public final class NeiSettings extends Screen {
         return screen;
     }
 
+    /** The settings screen already on its search page (the same page the first row of the main page opens). */
+    public static void openSearch(Screen parent) {
+        Screen[] holder = new Screen[1];
+        NeiSettings screen = new NeiSettings(parent, root(holder));
+        holder[0] = screen;
+        screen.focus = screen.page.search;
+        McCompat.setScreen(screen);
+    }
+
     public static void open(Screen parent) {
         McCompat.setScreen(create(parent));
     }
 
     // ---------------------------------------------------------------- the screen
+
+    /** The line the last copy / apply / profile click left; it replaces the title for a few seconds. */
+    private static String status = "";
+    private static long statusAt;
+
+    private static void say(String text) {
+        status = text;
+        statusAt = System.currentTimeMillis();
+    }
 
     private final Screen parent;
     private final Page page;
@@ -357,6 +512,7 @@ public final class NeiSettings extends Screen {
         super(Component.literal(page.title));
         this.parent = parent;
         this.page = page;
+        if (page.search != null && page.home == null) focus = page.search;
     }
 
     @Override
@@ -376,7 +532,7 @@ public final class NeiSettings extends Screen {
         return switch (e.kind) {
             case TOGGLE -> e.names[(Boolean) e.value.get() ? 1 : 0];
             case CHOICE -> e.names[Math.max(0, Math.min((Integer) e.value.get(), e.names.length - 1))];
-            case JEI_TOGGLE -> JeiSettings.isOn(e.jei) ? "Yes" : "No";
+            case JEI_TOGGLE -> Lang.get(JeiSettings.isOn(e.jei) ? "neiaddon.options.word.yes" : "neiaddon.options.word.no");
             case JEI_CHOICE -> JeiSettings.shown(e.jei);
             default -> e.label;
         };
@@ -384,6 +540,7 @@ public final class NeiSettings extends Screen {
 
     /** The text of a field when it is not being edited. */
     private static String display(Entry e) {
+        if (e.kind == Kind.SEARCH) return e.edit == null ? "" : e.edit;
         if (e.kind == Kind.JEI_TEXT) return e.edit != null ? e.edit : JeiSettings.text(e.jei);
         return e.kind == Kind.COLOR ? String.format("#%06X", (Integer) e.value.get()) : String.valueOf(e.value.get());
     }
@@ -477,9 +634,18 @@ public final class NeiSettings extends Screen {
                 return new Box(cx + cw - w, w);
             }
             default -> {
-                return new Box(cx, cw);
+                return e.mate == null ? new Box(cx, cw) : new Box(cx, halfW());
             }
         }
+    }
+
+    private int halfW() {
+        return (contentW() - 4) / 2;
+    }
+
+    /** The right-hand button of a row of two. */
+    private Box mateBox() {
+        return new Box(contentX() + halfW() + 4, contentW() - halfW() - 4);
     }
 
     // ---------------------------------------------------------------- drawing
@@ -522,6 +688,7 @@ public final class NeiSettings extends Screen {
         } else if (font.width(t) > inner) {
             visible = e.kind == Kind.JEI_TEXT ? font.plainSubstrByWidth(t, inner) : font.plainSubstrByWidth(t, inner, true);
         }
+        if (e.kind == Kind.SEARCH && t.isEmpty()) g.drawString(font, Lang.get("neiaddon.options.search.hint"), x + pad, y + 6, 0xFF707070, true);
         g.drawString(font, visible, x + pad, y + 6, 0xFFE0E0E0, true);
         if (focused && (System.currentTimeMillis() / 500) % 2 == 0) {
             int cx = x + pad + caretX;
@@ -582,9 +749,17 @@ public final class NeiSettings extends Screen {
                     g.drawString(font, font.plainSubstrByWidth(e.label, avail), cx + PREFIX_X, y + 6, 0xFFFFFFFF, true);
                 }
                 switch (e.kind) {
-                    case PAGE, ACTION -> button(g, font, b.x(), y, b.w(), BTN_H, e.label, overBox ? 2 : 1);
+                    case PAGE, ACTION -> {
+                        button(g, font, b.x(), y, b.w(), BTN_H, e.label, overBox ? 2 : 1);
+                        if (e.mate != null) {
+                            Box m = mateBox();
+                            boolean overMate = inRow && mouseX >= m.x() && mouseX < m.x() + m.w();
+                            button(g, font, m.x(), y, m.w(), BTN_H, e.mate.label, overMate ? 2 : 1);
+                            if (overMate && tip.isEmpty() && !e.mate.tip.isEmpty()) tip.add(e.mate.tip);
+                        }
+                    }
                     case TOGGLE, CHOICE, JEI_TOGGLE, JEI_CHOICE -> button(g, font, b.x(), y, b.w(), BTN_H, shown(e), overBox ? 2 : 1);
-                    case NUMBER, COLOR, JEI_TEXT -> field(g, font, b.x(), y, b.w(), e);
+                    case NUMBER, COLOR, JEI_TEXT, SEARCH -> field(g, font, b.x(), y, b.w(), e);
                     case HEADER -> {
                         String t = font.plainSubstrByWidth(e.label, cw);
                         g.drawString(font, t, cx + (cw - font.width(t)) / 2, y + 6, 0xFFFFFF55, true);
@@ -598,12 +773,12 @@ public final class NeiSettings extends Screen {
                             icon(g, ic.u(), ic.v(), ix + 4, y + 4);
                             if (inRow && mouseX >= ix && mouseX < ix + BTN_H) {
                                 tip.add(ic.name());
-                                tip.add(on ? "On. Click to turn off." : "Off. Click to turn on.");
+                                tip.add(Lang.get(on ? "neiaddon.options.icon_on" : "neiaddon.options.icon_off"));
                             }
                         }
                     }
                 }
-                if (inRow && tip.isEmpty() && (e.kind != Kind.ICONS || mouseX < b.x())) {
+                if (inRow && tip.isEmpty() && (e.kind != Kind.ICONS || mouseX < b.x()) && (e.mate == null || mouseX < mateBox().x())) {
                     if (e.jei != null) jeiTip(e, font, avail, tip);
                     else if (!e.tip.isEmpty()) tip.add(e.tip);
                 }
@@ -624,8 +799,10 @@ public final class NeiSettings extends Screen {
             g.fill(barX(), ty, barX() + BAR_W, ty + th, 0xFF808080);
             g.fill(barX(), ty, barX() + BAR_W - 1, ty + th - 1, 0xFFC0C0C0);
         }
-        g.drawString(font, title, (width - font.width(title)) / 2, 6, 0xFFFFFFFF, true);
-        button(g, font, (width - backW()) / 2, height - 25, backW(), BTN_H, "Back", overBack(mouseX, mouseY) ? 2 : 1);
+        boolean saying = !status.isEmpty() && System.currentTimeMillis() - statusAt < 6000;
+        String head = saying ? status : title.getString();
+        g.drawString(font, head, (width - font.width(head)) / 2, 6, saying ? 0xFF55FF55 : 0xFFFFFFFF, true);
+        button(g, font, (width - backW()) / 2, height - 25, backW(), BTN_H, Lang.get("neiaddon.options.back"), overBack(mouseX, mouseY) ? 2 : 1);
 
         if (!tip.isEmpty()) {
             List<FormattedCharSequence> lines = new ArrayList<>();
@@ -649,6 +826,7 @@ public final class NeiSettings extends Screen {
         Entry e = focus;
         focus = null;
         if (e == null) return;
+        if (e.kind == Kind.SEARCH) return;
         if (e.kind == Kind.JEI_TEXT) {
             // a text left as JEI has it is not handed back: JEI may refuse its own value (one edited by hand out of range)
             if (e.edit == null && text.equals(JeiSettings.text(e.jei))) return;
@@ -684,6 +862,12 @@ public final class NeiSettings extends Screen {
     private void apply() {
         Entry e = focus;
         if (e == null || e.kind == Kind.JEI_TEXT) return;
+        if (e.kind == Kind.SEARCH) {
+            e.edit = text;
+            page.refilter(text);
+            scroll = 0;
+            return;
+        }
         Long v = parse(e, text);
         if (v != null && v >= e.min && v <= e.max) setInt(e, (int) (long) v, false);
     }
@@ -720,6 +904,10 @@ public final class NeiSettings extends Screen {
         }
         Entry e = page.entries.get(hit);
         Box b = box(e, font);
+        if (e.mate != null && mx >= mateBox().x()) {
+            e = e.mate;
+            b = mateBox();
+        }
         boolean onBox = mx >= b.x() && mx < b.x() + b.w();
         if (focus != null && !(focus == e && onBox)) blur();
         if (!onBox) return;
@@ -752,7 +940,7 @@ public final class NeiSettings extends Screen {
                 click();
                 JeiSettings.cycle(e.jei, button == 1);
             }
-            case NUMBER, JEI_TEXT -> clickField(e, b, font, mx);
+            case NUMBER, JEI_TEXT, SEARCH -> clickField(e, b, font, mx);
             case COLOR -> {
                 if (mx < b.x() + 18) {
                     click();
@@ -792,7 +980,7 @@ public final class NeiSettings extends Screen {
         if (font.width(text) > inner) {
             if (focused) {
                 start = windowStart(font, text, caret, inner);
-            } else if (e.kind != Kind.JEI_TEXT) {
+            } else if (e.kind != Kind.JEI_TEXT && e.kind != Kind.SEARCH) {
                 caret = text.length();
                 return;
             }
@@ -854,24 +1042,24 @@ public final class NeiSettings extends Screen {
         if (!(event.getScreen() instanceof NeiSettings s) || s.focus == null) return;
         event.setCanceled(true);
         int code = event.getKeyCode();
-        if (code == GLFW.GLFW_KEY_ESCAPE && s.focus.kind == Kind.JEI_TEXT) {
+        if (code == Keys.ESCAPE && s.focus.kind == Kind.JEI_TEXT) {
             s.discard();
-        } else if (code == GLFW.GLFW_KEY_ENTER || code == GLFW.GLFW_KEY_KP_ENTER || code == GLFW.GLFW_KEY_ESCAPE) {
+        } else if (code == Keys.ENTER || code == Keys.KP_ENTER || code == Keys.ESCAPE) {
             s.blur();
-        } else if (code == GLFW.GLFW_KEY_BACKSPACE && s.caret > 0) {
+        } else if (code == Keys.BACKSPACE && s.caret > 0) {
             s.text = s.text.substring(0, s.caret - 1) + s.text.substring(s.caret);
             s.caret--;
             s.apply();
-        } else if (code == GLFW.GLFW_KEY_DELETE && s.caret < s.text.length()) {
+        } else if (code == Keys.DELETE && s.caret < s.text.length()) {
             s.text = s.text.substring(0, s.caret) + s.text.substring(s.caret + 1);
             s.apply();
-        } else if (code == GLFW.GLFW_KEY_LEFT) {
+        } else if (code == Keys.LEFT) {
             s.caret = Math.max(0, s.caret - 1);
-        } else if (code == GLFW.GLFW_KEY_RIGHT) {
+        } else if (code == Keys.RIGHT) {
             s.caret = Math.min(s.text.length(), s.caret + 1);
-        } else if (code == GLFW.GLFW_KEY_HOME) {
+        } else if (code == Keys.HOME) {
             s.caret = 0;
-        } else if (code == GLFW.GLFW_KEY_END) {
+        } else if (code == Keys.END) {
             s.caret = s.text.length();
         }
     }
@@ -881,11 +1069,12 @@ public final class NeiSettings extends Screen {
         if (!(event.getScreen() instanceof NeiSettings s) || s.focus == null) return;
         event.setCanceled(true);
         int c = event.getCodePoint();
-        if (s.focus.kind == Kind.JEI_TEXT) {
+        if (s.focus.kind == Kind.JEI_TEXT || s.focus.kind == Kind.SEARCH) {
             if (c >= ' ' && s.text.length() < JEI_TEXT_MAX) {
                 String typed = new String(Character.toChars(c));
                 s.text = s.text.substring(0, s.caret) + typed + s.text.substring(s.caret);
                 s.caret += typed.length();
+                s.apply();
             }
             return;
         }

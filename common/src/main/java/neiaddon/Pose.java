@@ -25,6 +25,9 @@ final class Pose {
         return new Pose(g.pose());
     }
 
+    /** 26.x starts a new stratum here; these versions layer by depth (translateZ), so there is nothing to do. */
+    static void front(GuiGraphics g) {}
+
     void pushMatrix() {
         stack.pushPose();
     }

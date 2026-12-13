@@ -1,5 +1,6 @@
 package neiaddon;
 
+import neiaddon.event.ClientTickEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
@@ -11,7 +12,6 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
-import neiaddon.event.ClientTickEvent;
 import neiaddon.event.EventPriority;
 import neiaddon.event.ScreenEvent;
 import neiaddon.event.SubscribeEvent;
@@ -155,6 +155,9 @@ public final class EmiCompat {
 
         /** Everything the recipe slot under the point accepts, read from EMI's slot widgets (no heart needed); empty when none. */
         List<RecipeShape.Alt> altsAt(Screen screen, int mouseX, int mouseY);
+
+        /** The addon's own buttons drawn in the last frame, as "hearts=N trees=M" (for the driver's checks). */
+        String drawn();
     }
 
     /**
@@ -196,6 +199,12 @@ public final class EmiCompat {
 
         /** EMI's own buttons in the bottom-left corner (its settings and recipe tree buttons) that are shown, left to right. */
         List<Rect2i> buttons();
+
+        /** #61: hides EMI's settings and tree buttons; this addon's N button leads to EMI's settings and its own tree replaces EMI's. */
+        void hideSettingsButton();
+
+        /** Where EMI's settings button is (shown or not): the place N takes now that EMI's two buttons are hidden, or null. */
+        Rect2i firstSlot();
     }
 
     /** EMI's recipe screen, matched by its class name (EMI's class is not part of this addon's API). */
@@ -386,6 +395,54 @@ public final class EmiCompat {
         } catch (RuntimeException | LinkageError e) {
             layoutFailed(e);
             return List.of();
+        }
+    }
+
+    /** Where EMI's first bottom-left button sits, shown or hidden; null without EMI or when the layout could not be read. */
+    public static Rect2i buttonSlot() {
+        LayoutHooks h = layout;
+        if (h == null) return null;
+        try {
+            return h.firstSlot();
+        } catch (RuntimeException | LinkageError e) {
+            layoutFailed(e);
+            return null;
+        }
+    }
+
+    /** The addon's own heart and tree buttons drawn on EMI's recipe screen in the last frame ("hearts=N trees=M"). */
+    public static String recipeButtonsDrawn() {
+        RecipeScreenHooks h = recipeScreen;
+        return h == null ? "none" : h.drawn();
+    }
+
+    private static boolean settingsFailed;
+
+    /** Opens EMI's own settings screen over {@code parent}; false (with one log warning) when EMI's screen is not there. */
+    public static boolean openSettings(Screen parent) {
+        try {
+            Object screen = Class.forName("dev.emi.emi.screen.ConfigScreen")
+                .getConstructor(Screen.class)
+                .newInstance(parent);
+            McCompat.setScreen((Screen) screen);
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            if (!settingsFailed) {
+                settingsFailed = true;
+                NeiAddon.LOGGER.warn("Could not open EMI's settings screen", e);
+            }
+            return false;
+        }
+    }
+
+    /** #61: keeps EMI's own settings button hidden (called every tick); the "EMI Settings" row of NEI Options replaces it. */
+    public static void hideSettingsButton() {
+        LayoutHooks h = layout;
+        if (h == null) return;
+        try {
+            h.hideSettingsButton();
+        } catch (RuntimeException | LinkageError e) {
+            layoutFailed(e);
         }
     }
 

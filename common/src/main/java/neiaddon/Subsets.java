@@ -24,6 +24,7 @@ import mezz.jei.api.ingredients.IIngredientType;
 import mezz.jei.api.runtime.IIngredientManager;
 import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.ChatFormatting;
+import neiaddon.event.ClientTickEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -59,12 +60,10 @@ import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.alchemy.PotionBrewing;
 import net.minecraft.world.item.alchemy.PotionContents;
 import neiaddon.emi.EmiSubsetHiding;
-import neiaddon.event.ClientTickEvent;
 import neiaddon.event.EventPriority;
 import neiaddon.event.ScreenEvent;
 import neiaddon.event.SubscribeEvent;
 import neiaddon.platform.Platform;
-import org.lwjgl.glfw.GLFW;
 
 /**
  * NEI's subsets menu: a tree of tags (Blocks, Items with its tools, weapons, armor, food, fluids and potions, one tag per
@@ -823,7 +822,7 @@ public final class Subsets {
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     static void onKey(ScreenEvent.KeyPressed.Pre event) {
-        if (open() && event.getScreen() == owner && event.getKeyCode() == GLFW.GLFW_KEY_ESCAPE) {
+        if (open() && event.getScreen() == owner && event.getKeyCode() == Keys.ESCAPE) {
             close();
             event.setCanceled(true);
         }
@@ -849,6 +848,7 @@ public final class Subsets {
             }
         }
         GuiGraphics g = event.getGuiGraphics();
+        Pose.front(g);
         Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.identity();
@@ -936,7 +936,7 @@ public final class Subsets {
     @SuppressWarnings("unchecked")
     private static <T> List<Component> tooltipOf(IIngredientManager mgr, IIngredientType<T> type, Object ingredient) {
         IIngredientRenderer<T> renderer = mgr.getIngredientRenderer(type);
-        return renderer.getTooltip((T) ingredient, Minecraft.getInstance().options.advancedItemTooltips ? TooltipFlag.Default.ADVANCED : TooltipFlag.Default.NORMAL);
+        return JeiIngredients.rendererTooltip(renderer, (T) ingredient, Minecraft.getInstance().options.advancedItemTooltips ? TooltipFlag.Default.ADVANCED : TooltipFlag.Default.NORMAL);
     }
 
     @SuppressWarnings("unchecked")
@@ -968,15 +968,15 @@ public final class Subsets {
             lines.add(Component.literal(t.name));
             if (emiFailed()) {
                 // the list cannot be changed: only the clicks that still do something are listed
-                lines.add(Component.literal("EMI's list could not be changed: a click on a mod sets EMI's search")
+                lines.add(Component.literal(Lang.get("neiaddon.subsets.emi_unchanged"))
                     .withStyle(ChatFormatting.GRAY));
-                if (t.kind == MOD) keys.put("LMB", "Search this mod in EMI");
-                if (t.kind == MOD) keys.put("SHIFT + LMB", "Search by Subset");
+                if (t.kind == MOD) keys.put("LMB", Lang.get("neiaddon.subsets.search_mod_emi"));
+                if (t.kind == MOD) keys.put("SHIFT + LMB", Lang.get("neiaddon.subsets.search_subset"));
             } else {
-                keys.put("Double LMB", "Show only this Subset");
-                if (t.kind == MOD || t.kind == TAB && !EmiCompat.installed()) keys.put("SHIFT + LMB", "Search by Subset");
-                keys.put("LMB", "Show Subset");
-                keys.put("RMB", "Hide Subset");
+                keys.put("Double LMB", Lang.get("neiaddon.subsets.show_only_subset"));
+                if (t.kind == MOD || t.kind == TAB && !EmiCompat.installed()) keys.put("SHIFT + LMB", Lang.get("neiaddon.subsets.search_subset"));
+                keys.put("LMB", Lang.get("neiaddon.subsets.show_subset"));
+                keys.put("RMB", Lang.get("neiaddon.subsets.hide_subset"));
             }
         } else {
             ListHiding.Entry e = hoverCol.tag.entries.get(hoverIdx - nKids);
@@ -987,11 +987,11 @@ public final class Subsets {
                 String name = nameOf(e);
                 if (name != null) lines.add(Component.literal(name));
             }
-            if (BookmarkPanel.canGive() && e.ingredient() instanceof ItemStack) keys.put("CTRL + LMB", "Give out an Item");
-            keys.put("SHIFT + LMB", "Search by Item");
+            if (BookmarkPanel.canGive() && e.ingredient() instanceof ItemStack) keys.put("CTRL + LMB", Lang.get("neiaddon.subsets.give_item"));
+            keys.put("SHIFT + LMB", Lang.get("neiaddon.subsets.search_item"));
             if (!emiFailed()) {
-                keys.put("LMB", "Show Item");
-                keys.put("RMB", "Hide Item");
+                keys.put("LMB", Lang.get("neiaddon.subsets.show_item"));
+                keys.put("RMB", Lang.get("neiaddon.subsets.hide_item"));
             }
         }
         if (lines.isEmpty()) return;
