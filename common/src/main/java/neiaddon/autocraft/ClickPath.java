@@ -1,6 +1,7 @@
 package neiaddon.autocraft;
 
 import neiaddon.FluidStacks;
+import neiaddon.Lang;
 import neiaddon.NeiAddon;
 import neiaddon.RecipeData;
 import neiaddon.RecipeLookup;
@@ -77,7 +78,7 @@ final class ClickPath {
             ae2Retried.remove(recipeId);
             // Refused over an input the plan itself crafts: the visit is given back later in this run
             // instead of giving up on the recipe
-            if (!deferVisit(recipeId, why)) abandonVisit(recipeId, "the transfer was refused");
+            if (!deferVisit(recipeId, why)) abandonVisit(recipeId, Lang.get("neiaddon.autocraft.why.transfer_refused"));
             return;
         }
         ae2Retried.remove(recipeId);
@@ -133,7 +134,7 @@ final class ClickPath {
             phase = Phase.RECHECK;
             return true;
         }
-        abandonVisit(current, "the result slot held another item");
+        abandonVisit(current, Lang.get("neiaddon.autocraft.why.result_other_item"));
         String made = got.getHoverName().getString();
         String wanted = FluidStacks.name(expected).getString();
         if (made.equals(wanted)) {
@@ -145,7 +146,7 @@ final class ClickPath {
             ae2Skip(made, wanted);
             return true;
         }
-        fail("the grid makes " + made + " instead of " + wanted + " (another recipe with the same ingredients takes priority)");
+        fail(Lang.get("neiaddon.autocraft.why.grid_makes_other", made, wanted));
         return true;
     }
 
@@ -156,7 +157,7 @@ final class ClickPath {
         if (!one.isEmpty() && !roomFor(one)) {
             // This single shift-click would still craft and drop the result at
             // the player's feet: stop with the same reason and message the click loop's room check gives
-            fail("the inventory has no room left for the result of " + recipeName(current));
+            fail(Lang.get("neiaddon.autocraft.why.no_room_result", recipeName(current)));
             return;
         }
         before.clear();
@@ -190,7 +191,7 @@ final class ClickPath {
         if (sets < 1) {
             // nothing but tools (or nothing) in the grid: a click here could never be checked, do not start a batch
             NeiAddon.LOGGER.info("Autocrafting: the grid of {} holds no set of materials to craft from, giving up on this recipe", current);
-            abandonVisit(current, "the grid holds no materials to craft from");
+            abandonVisit(current, Lang.get("neiaddon.autocraft.why.no_materials"));
             phase = Phase.NEXT;
             return;
         }
@@ -307,7 +308,7 @@ final class ClickPath {
         }
         if (awaiting) {
             if (menu.getStateId() == clickState) {
-                if (++waited > TIMEOUT) fail("the server did not answer a click");
+                if (++waited > TIMEOUT) fail(Lang.get("neiaddon.autocraft.why.no_answer_click"));
                 return;
             }
             awaiting = false;
@@ -407,13 +408,13 @@ final class ClickPath {
                 // player-visible: say here in chat that this recipe was given up on and the chain goes on with the rest
                 // (reportUnfinished then leaves it out, so it is named once); the walker
                 // may hand the recipe again on a later pass and a later pass may succeed, so chat says it once per run
-                if (givenUp.add(current) && mc.player != null) mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
-                    "§6[NEI Features] §eAutocrafting gave up on " + recipeName(current) + " for now; the rest of the chain goes on."));
-                abandonVisit(current, "the result slot went empty");
+                if (givenUp.add(current) && mc.player != null) mc.player.sendSystemMessage(
+                    chat(Lang.get("neiaddon.autocraft.gave_up", recipeName(current))));
+                abandonVisit(current, Lang.get("neiaddon.autocraft.why.result_went_empty"));
                 phase = Phase.NEXT;
                 return;
             }
-            fail("the result slot is empty although sets are left in the grid");
+            fail(Lang.get("neiaddon.autocraft.why.result_empty_sets_left"));
             return;
         }
         if (wrongResult(result)) return;
@@ -449,7 +450,7 @@ final class ClickPath {
             // result at the player's feet (the index-0 branch of CraftingMenu.quickMoveStack, player.drop), so this
             // step stops here with the reason instead of dropping results the player did not ask for.
             NeiAddon.LOGGER.info("Autocrafting count: {} crafted {}, {} left (grid:{})", current, clicksMade, walker.remaining(), describeGrid());
-            fail("the inventory has no room left for the result of " + recipeName(current));
+            fail(Lang.get("neiaddon.autocraft.why.no_room_result", recipeName(current)));
             return;
         }
         // Autocrafting Speed: this click's crafts must fit what this tick may still ask for. Nothing is in flight here,
@@ -495,7 +496,7 @@ final class ClickPath {
         // Under shift-click bursts the common reason a burst crafts nothing from the start is that the inventory has no
         // room (the room pre-check stops for that), so name that in the message when it is what this side sees now
         Slot r = resultSlot(menu);
-        String roomNote = r != null && r.hasItem() && !roomFor(r.getItem()) ? " (the inventory has no room for the result)" : "";
+        String roomNote = r != null && r.hasItem() && !roomFor(r.getItem()) ? Lang.get("neiaddon.autocraft.room_note") : "";
         if (done == 0 && shiftStep && allowRetry) {
             // A shift-click answer that lags COMPLETELY would stop the run below as "crafted nothing" although the
             // click's loop crafted the whole grid: the same quiet re-measure comes first; if the click really crafted
@@ -512,8 +513,8 @@ final class ClickPath {
         // than that means the grid or the credit cannot be trusted.
         if (done == 0 || done > snapshotSets) {
             NeiAddon.LOGGER.info("Autocrafting count: {} crafted {}, {} left (grid:{})", current, clicksMade, walker.remaining(), describeGrid());
-            fail(done == 0 ? "a click on the result crafted nothing" + roomNote
-                : "the clicks on the result crafted " + done + " times, more than the grid holds sets (" + snapshotSets + ")");
+            fail(done == 0 ? Lang.get(roomNote.isEmpty() ? "neiaddon.autocraft.why.crafted_nothing" : "neiaddon.autocraft.why.crafted_nothing_room")
+                : Lang.get("neiaddon.autocraft.why.crafted_too_many", done, snapshotSets));
             return true;
         }
         if (done < clicksSent && allowRetry && clicksSent > 1) {
@@ -633,12 +634,12 @@ final class ClickPath {
     /** The result of a craft stayed in its slot: says why (in the log, and in chat for the player) as far as it can tell. */
     static void stoppedOnResult(Minecraft mc, Slot result) {
         ItemStack out = result.getItem();
-        String what = out.isEmpty() ? "the result" : out.getHoverName()
+        String what = out.isEmpty() ? Lang.get("neiaddon.autocraft.the_result") : out.getHoverName()
             .getString();
         String why;
-        if (menu.getStateId() == clickState) why = "the server did not answer the craft";
-        else if (!out.isEmpty() && !roomFor(out)) why = "no room in the inventory for " + what;
-        else why = what + " could not be taken out of the result slot, although the inventory has room";
+        if (menu.getStateId() == clickState) why = Lang.get("neiaddon.autocraft.why.no_answer_craft");
+        else if (!out.isEmpty() && !roomFor(out)) why = Lang.get("neiaddon.autocraft.why.no_room_for", what);
+        else why = Lang.get("neiaddon.autocraft.why.not_taken", what);
         StringBuilder grid = new StringBuilder();
         for (Slot slot : gridSlots) {
             ItemStack in = slot.getItem();
@@ -649,7 +650,7 @@ final class ClickPath {
                 .append(Tools.isTool(in) ? "(tool)" : "");
         }
         NeiAddon.LOGGER.info("Autocrafting stopped while crafting {}: {} (grid:{})", current, why, grid);
-        if (mc.player != null) mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal("§6[NEI Features] §eAutocrafting stopped: " + why + "."));
+        if (mc.player != null) mc.player.sendSystemMessage(chat(Lang.get("neiaddon.autocraft.stopped", why)));
     }
 
     /**
@@ -762,7 +763,7 @@ final class ClickPath {
                 phase = Phase.NEXT;
             } else {
                 NeiAddon.LOGGER.info("Autocrafting: no result after the transfer of {}, giving up on this recipe", current);
-                abandonVisit(current, "no result after filling the grid");
+                abandonVisit(current, Lang.get("neiaddon.autocraft.why.no_result_after_fill"));
                 phase = Phase.NEXT;
             }
         }
@@ -795,7 +796,7 @@ final class ClickPath {
                     return true;
                 }
                 NeiAddon.LOGGER.info("Autocrafting: the batch shift-click on {} crafted nothing on the server, giving up on this recipe", current);
-                abandonVisit(current, "the server crafted nothing");
+                abandonVisit(current, Lang.get("neiaddon.autocraft.why.server_crafted_nothing"));
                 phase = Phase.NEXT;
                 return true;
             }

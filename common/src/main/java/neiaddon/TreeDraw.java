@@ -122,7 +122,7 @@ final class TreeDraw {
         float width = font.width(text) * scale;
         float x = align == Align.BOTTOM_RIGHT ? rx + rw - width : rx;
         float y = align == Align.TOP_LEFT ? ry : ry + rh - 9 * scale;
-        Matrix3x2fStack pose = g.pose();
+        Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.translate((float) Math.ceil(x), (float) Math.ceil(y));
         pose.scale(scale, scale);

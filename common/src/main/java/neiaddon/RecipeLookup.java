@@ -169,7 +169,7 @@ public final class RecipeLookup {
             IJeiRuntime rt = Calculator.runtime;
             if (rt == null) return null;
             IRecipeTransferHandler<AbstractContainerMenu, T> handler = handler(rt, menu);
-            if (handler == null) return "it is not made in this crafting grid";
+            if (handler == null) return Lang.get("neiaddon.autocraft.why.not_in_grid");
             Object error = handler.transferRecipe(menu, recipe, slots, player, false, false);
             if (error == null) return null;
             Map<String, Integer> missing = new java.util.LinkedHashMap<>();
@@ -194,19 +194,19 @@ public final class RecipeLookup {
             }
             if (missing.isEmpty()) {
                 try {
-                    return "JEI says " + JeiAreas.invoke(error, "getType");
+                    return Lang.get("neiaddon.autocraft.why.jei_says", String.valueOf(JeiAreas.invoke(error, "getType")));
                 } catch (ReflectiveOperationException | RuntimeException e) {
-                    return "JEI cannot move it into the grid";
+                    return Lang.get("neiaddon.autocraft.why.jei_cannot");
                 }
             }
-            StringBuilder out = new StringBuilder("missing ");
+            StringBuilder out = new StringBuilder();
             for (Map.Entry<String, Integer> e : missing.entrySet()) {
-                if (out.length() > 8) out.append(", ");
+                if (out.length() > 0) out.append(", ");
                 out.append(e.getKey());
                 if (e.getValue() > 1) out.append(" x")
                     .append(e.getValue());
             }
-            return out.toString();
+            return Lang.get("neiaddon.autocraft.why.missing", out);
         }
 
         private static <I> String nameOf(IJeiRuntime rt, mezz.jei.api.ingredients.ITypedIngredient<I> ingredient) {

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import neiaddon.CraftSlots;
 import neiaddon.FluidStacks;
+import neiaddon.Lang;
 import neiaddon.NeiAddon;
 import neiaddon.RecipeData;
 import neiaddon.Tools;
@@ -87,8 +88,8 @@ final class ToolCells {
                 String name = FluidStacks.name(FluidStacks.stackOf(tool.item)).getString();
                 NeiAddon.LOGGER.info("Autocrafting: the grid fill of {} left the tool {} out, and neither the grid nor the inventory has one (grid:{})",
                     recipeId, name, describeGrid());
-                if (mc.player != null) mc.player.sendSystemMessage(net.minecraft.network.chat.Component
-                    .literal("§6[NEI Features] §ecould not craft " + recipeName(recipeId) + ": it needs a " + name + " and there is none in the inventory"));
+                if (mc.player != null) mc.player.sendSystemMessage(
+                    chat(Lang.get("neiaddon.autocraft.tool_missing", recipeName(recipeId), name)));
                 toolNamed.add(recipeId);
                 return clicked ? ToolFill.REFUSED_AFTER_CLICKS : ToolFill.REFUSED;
             }
@@ -301,7 +302,7 @@ final class ToolCells {
             return true;
         }
         // no tool to be had (the player was told in chat): the visit is deferred or given up
-        if (!deferVisit(current, null)) abandonVisit(current, "no tool to be had");
+        if (!deferVisit(current, null)) abandonVisit(current, Lang.get("neiaddon.autocraft.why.no_tool"));
         if (fill == ToolFill.REFUSED_AFTER_CLICKS) {
             // some tools were clicked in before the refusal: the forced sync tells the next visit what the server has
             awaiting = false;

@@ -1,16 +1,16 @@
 # NEI Features for JEI
 
 An unofficial port of features from [GTNH NotEnoughItems](https://github.com/GTNewHorizons/NotEnoughItems) to
-[Just Enough Items](https://github.com/mezz/JustEnoughItems), for **Minecraft 26.2 on NeoForge and on Fabric**. Builds
-for 1.20.1, 1.21.1 and 26.1.2 are on the same CurseForge page. Not affiliated with the NotEnoughItems authors.
+[Just Enough Items](https://github.com/mezz/JustEnoughItems), for **Minecraft 26.3 on NeoForge and on Fabric**. Builds
+for 1.20.1, 1.21.1, 26.1.2, 26.2 and 26.4 are on the same CurseForge page. Not affiliated with the NotEnoughItems authors.
 
 **Download:** [CurseForge](https://www.curseforge.com/minecraft/mc-mods/nei-features-for-jei) · **Bugs and ideas:**
 [issue tracker](../../issues)
 
 ## Requirements
 
-- Minecraft 26.2 with NeoForge 26.2.0.90 or newer, or Fabric (loader 0.19+ and Fabric API 0.158+)
-- JEI 30.42 or newer
+- Minecraft 26.3 with NeoForge 26.3.0.119 or newer, or Fabric (loader 0.20+ and Fabric API 0.169+)
+- JEI 31.25 or newer
 
 Works client side; chat links and server-side autocrafting need the mod on the server too, and
 autocrafting by clicks and cheat mode need JEI on the server.
@@ -228,7 +228,7 @@ When a run ends short, chat names the recipes that came up short, how many were 
   upgrade (with its "refill grid" option on, the option is turned off for the run and back on at its end). Leftover ingredients go back into the table's own storage
   (a crafting station's side chest, the Sophisticated storage) when they came from there, and so do the items made
   on the way. The crafted items and your own tools end up in your inventory.
-- It works in an AE2 crafting terminal too (not tested on 26.2 yet): the network's items count as yours, the grid is filled
+- It works in an AE2 crafting terminal too (not tested on 26.3 yet): the network's items count as yours, the grid is filled
   from the network, and what is left in the grid goes back into the network at the end (chat says so when it couldn't). A recipe whose
   ingredients are not all in your inventory, the network or the grid is skipped before anything is moved; a recipe
   whose result comes out as another item is skipped too, its ingredients go back into the network, and the end of the
@@ -240,9 +240,11 @@ When a run ends short, chat names the recipes that came up short, how many were 
 - Settings: Autocrafting Speed (the most crafts autocrafting asks for in one tick; 0 = no limit, the default; below 64,
   crafting by clicks fills the grid one set at a time and is much slower), Restore Inventory Layout (puts your items
   back in their old slots afterwards).
-- Server owners: `config/neiaddon-server.toml` has `autocraftMillisPerTick` (0 = no limit, the default; 0 to 1000), the
-  most server time one player's autocrafting request may use per tick. At least one step (up to 64 crafts of one
-  recipe) always runs. The server picks up a change within a second, no restart needed. An older version of the mod on a limited
+- Server owners: `config/neiaddon-server.toml` has `autocraftMillisPerTick` (0 to 1000, 0 = no limit), the most server
+  time one player's autocrafting request may use per tick; the rest runs in the next ticks. New files start at 20, which
+  only spreads out chains long enough to freeze the server for a moment. At least one step (up to 64 crafts of one
+  recipe) always runs. The same file has `chatLinks` (turns Ctrl+L links off) and `chatLinkCooldownSeconds` (default 3).
+  The server picks up a change within a second, no restart needed. A version of the mod older than 1.3.5 on a limited
   server crafts by clicks.
 - Recipes JEI can't move into a crafting grid (furnaces, machines) are skipped.
 

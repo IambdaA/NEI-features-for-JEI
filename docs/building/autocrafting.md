@@ -1,7 +1,7 @@
 ## Autocrafting (Shift+C)
 
 Ported from NEI's `AutoCraftingManager` / `RecipeChainIterator` (`chain/ChainIterator`, `chain/ChainAutocraft`, tested by
-`tools/AutoCraftCheck.java`). Over a crafting-chain group handle it crafts the whole chain, over a recipe's result in the
+`checks/java/AutoCraftCheck.java`). Over a crafting-chain group handle it crafts the whole chain, over a recipe's result in the
 panel just that recipe, over an item that has a favorite recipe one run of it. Plain Shift+C crafts only what the
 inventory is missing; Ctrl (Ctrl+Shift+C) crafts the wanted amount again even if the inventory holds it (GitHub issue
 #46; NEI has the Ctrl rule the other way round). Rebind it under Controls ("Craft Items").
@@ -32,7 +32,7 @@ autocrafting by clicks turns that upgrade's refill off for the run and back on a
 `shouldRefillCraftingGrid()` reads false, since an upgrade that keeps refilling the grid would keep crafting from the storage and the clicks
 could not count the crafts. `Runner.stop()` puts the refill back, whichever way the run ends; when the menu is already gone, a chat line says the
 refill was left off. When the class or a method is missing, the toggle never reads off or anything throws, autocrafting refuses to start with a
-chat line as before. The server path crafts there as before. Not tested in game on 26.2. Leftovers (`GIVE_BACK`, after the
+chat line as before. The server path crafts there as before. Not tested in game on 26.3. Leftovers (`GIVE_BACK`, after the
 cleanup): once the first sync is done, the counts of the table's own storage (slots not on the player's inventory, not
 the grid or the result) and of the player's main inventory are noted; at the end, per item, what the storage gave up
 (but no more than the player gained) is moved back with checked clicks, into the slots it came from, else a slot of
@@ -85,8 +85,8 @@ one set at a time (`ClickPath`, the `speed` check) and a grid with more sets tha
 a tool recipe's top-up is capped by the limit (`Cleanup`). On the server path a limit below a planned step's crafts
 drops the chain plan (one recipe per request), and an AE2 stack craft needs `Speed.allowed` to cover the stack.
 
-Server time limit (1.3.5, `ServerConfig`): `config/neiaddon-server.toml`, key `autocraftMillisPerTick` (0 to 1000, default 0 =
-no limit), the most server time one player's autocrafting request may use per tick. `ConfigSpec.Builder.build(String)`
+Server time limit (1.3.5, `ServerConfig`): `config/neiaddon-server.toml`, key `autocraftMillisPerTick` (0 to 1000, 0 =
+no limit; default 20 since the 2026-12 review, 0 before: a file that already has the line keeps its value), the most server time one player's autocrafting request may use per tick. `ConfigSpec.Builder.build(String)`
 builds a spec for another file; `build()` is still the client file. `ServerConfig` is common code that a dedicated
 server loads (no client classes), and it reads its file on the first craft request and again when the file's last-modified
 time changes (`limitNanos` calls `ConfigSpec.reloadIfChanged`, which checks the file at most once a second; a setting
@@ -103,7 +103,7 @@ answers), `Ae2Path` (the AE2 terminal route), `Cleanup` (end of a run, the give-
 top-up), `ToolCells` (tool recipes), `Visits` (one recipe visit: crafted, deferred, skipped or given up, and what chat
 says), `Counting` (crafts counted from the grid and the answers) and `Speed`. `AutoCraft` stays as the small entry point.
 `chain/GridMath` holds the click path's pure decisions: grid sizes, where a recipe sits in the 3x3 grid, which cell a
-missing tool goes to, and how big a burst of result clicks is. `tools/AutoCraftLogicCheck.java` tests them without
+missing tool goes to, and how big a burst of result clicks is. `checks/java/AutoCraftLogicCheck.java` tests them without
 Minecraft classes, against values worked out by hand from the code before the split.
 
 AE2 terminal on the server (1.3.5): before each fill the grid's items go into the network (`CraftServer.gridToNetwork`;

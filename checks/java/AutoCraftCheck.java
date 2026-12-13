@@ -16,10 +16,7 @@ import neiaddon.chain.CraftCount;
  * Simulates autocrafting without Minecraft: a fake inventory and fake recipes, driven the way the game side drives
  * {@link ChainAutocraft}.
  *
- * <pre>
- * javac -d /tmp/acheck common/src/main/java/neiaddon/chain/*.java tools/AutoCraftCheck.java
- * java -cp /tmp/acheck AutoCraftCheck
- * </pre>
+ * Run by the build in every tree (shared/gradle/checks.gradle; on its own: ./gradlew neiChecks).
  */
 public class AutoCraftCheck {
 

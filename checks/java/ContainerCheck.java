@@ -12,10 +12,7 @@ import neiaddon.chain.TreeSlot;
 /**
  * Regression test for the container item part of the chain maths. Plain Java:
  *
- * <pre>
- * javac -d /tmp/containercheck common/src/main/java/neiaddon/chain/*.java tools/ContainerCheck.java
- * java -cp /tmp/containercheck ContainerCheck
- * </pre>
+ * Run by the build in every tree (shared/gradle/checks.gradle; on its own: ./gradlew neiChecks).
  *
  * Fake items: a milk bucket leaves a bucket behind; a hammer comes back worn and breaks after 3 uses.
  */

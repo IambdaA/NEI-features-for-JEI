@@ -46,8 +46,6 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.TooltipFlag;
-import org.joml.Matrix3x2fStack;
-import org.lwjgl.glfw.GLFW;
 
 /**
  * NEI's crafting tree window ({@code GuiCraftingTree}): the recipes of a bookmark group in crafting-chain mode drawn as
@@ -206,7 +204,7 @@ public final class CraftingTreeScreen extends Screen {
         menuOpen = false;
         statsGrab = -1;
 
-        search = new EditBox(font, width - MARGIN - searchWidth() - PADDING, MARGIN + 5, searchWidth(), 14, Component.literal("Search"));
+        search = new EditBox(font, width - MARGIN - searchWidth() - PADDING, MARGIN + 5, searchWidth(), 14, Lang.text("neiaddon.tree.search"));
         search.setMaxLength(256);
         search.setResponder(text -> onSearchTextChanged());
 
@@ -619,8 +617,21 @@ public final class CraftingTreeScreen extends Screen {
     static ItemStack stackOf(String id, Object payload) {
         if (payload instanceof Bookmarks.Entry e && e.key != null) return e.key.sample;
         if (payload instanceof ItemStack s) return s;
-        return FluidStacks.stackOf(id);
+        // asked for every drawn node every frame: the stack of an id is made once (nothing here changes it)
+        ItemStack cached = ID_STACKS.get(id);
+        if (cached != null) return cached;
+        ItemStack made;
+        try {
+            made = FluidStacks.stackOf(id);
+        } catch (RuntimeException e) {
+            made = ItemStack.EMPTY;
+        }
+        if (ID_STACKS.size() > 4096) ID_STACKS.clear();
+        ID_STACKS.put(id, made);
+        return made;
     }
+
+    private static final Map<String, ItemStack> ID_STACKS = new HashMap<>();
 
     private static ItemStack stackOf(ChainItem item) {
         return stackOf(item.item, item.payload);
@@ -680,6 +691,8 @@ public final class CraftingTreeScreen extends Screen {
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
         super.extractRenderState(g, mx, my, delta);
+        lastMouseX = mx;
+        lastMouseY = my;
         if (TreeShot.running(this)) {
             // saving the tree as a picture: just the tree, one screenful at a time, nothing hovered
             updateHover(-10000, -10000);
@@ -688,8 +701,6 @@ public final class CraftingTreeScreen extends Screen {
             drawCanvas(g, -10000, -10000);
             return;
         }
-        lastMouseX = mx;
-        lastMouseY = my;
         updateHover(mx, my);
 
         TreeDraw.sliced(g, BACKGROUND, PADDING, PADDING, PADDING_TOP, PADDING, MARGIN, MARGIN, width - MARGIN * 2, height - MARGIN * 2);
@@ -726,10 +737,10 @@ public final class CraftingTreeScreen extends Screen {
         TreeSlot collapseHover = cam.isDragging() ? null : arrowAt(mx, my);
         SearchResult search = ui.activeSearchResult();
         boolean snapshot = inventoryLive();
-        boolean ctrl = Minecraft.getInstance().hasControlDown();
+        boolean ctrl = McCompat.ctrl();
 
         g.enableScissor(cam.widgetX, cam.widgetY, cam.widgetX + cam.widgetW, cam.widgetY + cam.widgetH);
-        Matrix3x2fStack pose = g.pose();
+        Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.translate(cam.widgetX - zScrollX, cam.widgetY - zScrollY);
         pose.scale(cam.zoomLevel, cam.zoomLevel);
@@ -862,7 +873,7 @@ public final class CraftingTreeScreen extends Screen {
         }
         int size = Math.max(icon.getWidth(), icon.getHeight());
         if (size > 16) {
-            Matrix3x2fStack pose = g.pose();
+            Pose pose = Pose.of(g);
             pose.pushMatrix();
             pose.translate(x, y);
             pose.scale(16f / size, 16f / size);
@@ -875,7 +886,7 @@ public final class CraftingTreeScreen extends Screen {
 
     private void drawBadge(GuiGraphicsExtractor g, TreeSlot node, int x, int y) {
         float size = badgeSize();
-        Matrix3x2fStack pose = g.pose();
+        Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.translate(x - size / 2 + 1, y - size / 2 + 1);
         pose.scale(BADGE_SCALE, BADGE_SCALE);
@@ -885,7 +896,7 @@ public final class CraftingTreeScreen extends Screen {
 
     private void drawDeleteButton(GuiGraphicsExtractor g, int x, int y) {
         float size = badgeSize();
-        Matrix3x2fStack pose = g.pose();
+        Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.translate(x - size / 2 + 1, y - size / 2 + 1);
         pose.scale(BADGE_SCALE, BADGE_SCALE);
@@ -957,7 +968,7 @@ public final class CraftingTreeScreen extends Screen {
                 if (hoveredStat == placed) g.fill(x + 1, y + 1, x + SLOT - 1, y + SLOT - 1, STATS_HOVER_COLOR);
                 if (row.recipeId != null) {
                     float scale = BADGE_SCALE;
-                    Matrix3x2fStack pose = g.pose();
+                    Pose pose = Pose.of(g);
                     pose.pushMatrix();
                     pose.translate(x - 6 * scale, y - 6 * scale);
                     pose.scale(scale, scale);
@@ -1044,7 +1055,7 @@ public final class CraftingTreeScreen extends Screen {
             }
             // NEI draws the 16 x 16 icon at half size in the middle of the button
             TreeDraw.Sprite icon = toolIcon(tool);
-            Matrix3x2fStack pose = g.pose();
+            Pose pose = Pose.of(g);
             pose.pushMatrix();
             pose.translate(x + (BUTTON - TOOL_ICON / 2) / 2f, y + (BUTTON - TOOL_ICON / 2) / 2f);
             pose.scale(0.5f, 0.5f);
@@ -1262,7 +1273,7 @@ public final class CraftingTreeScreen extends Screen {
     /** NEI's RecipeTooltipLineHandler (the recipe drawn in the tooltip) and, with Shift, RecipeItemsTooltipLineHandler. */
     private void drawRecipeTooltip(GuiGraphicsExtractor g, int mx, int my, String recipeId, long multiplier, List<Component> head,
         ItemStack hint) {
-        if (Minecraft.getInstance().hasShiftDown()) {
+        if (McCompat.shift()) {
             drawRecipeItemsTooltip(g, mx, my, recipeId, multiplier);
             return;
         }
@@ -1535,7 +1546,7 @@ public final class CraftingTreeScreen extends Screen {
         if (TreeShot.running(this)) return true;
         double mx = event.x();
         double my = event.y();
-        int button = event.button();
+        int button = Keys.legacyButton(event.button());
 
         if (overSearch(mx, my)) {
             if (button == 1) {
@@ -1621,7 +1632,7 @@ public final class CraftingTreeScreen extends Screen {
                 ui.searchStatsResult = new SearchResult(guid);
                 updateSearchStatsMatches();
             }
-            searchGoTo(ui.searchStatsResult, !Minecraft.getInstance().hasShiftDown());
+            searchGoTo(ui.searchStatsResult, !McCompat.shift());
             return true;
         }
         return false;
@@ -1633,7 +1644,7 @@ public final class CraftingTreeScreen extends Screen {
         TreeSlot node = deleteTarget != null ? null : nodeAt(mx, my);
 
         if (node != null) {
-            if (Minecraft.getInstance().hasAltDown() && node.prefItem != null) {
+            if (McCompat.alt() && node.prefItem != null) {
                 clickSound();
                 Bookmarks.toggleCollapsedRecipe(page, gid, node.prefItem.recipeId);
                 rebuildTree(node);
@@ -1660,7 +1671,7 @@ public final class CraftingTreeScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
-        if (event.button() != 0) return super.mouseDragged(event, dx, dy);
+        if (Keys.legacyButton(event.button()) != 0) return super.mouseDragged(event, dx, dy);
         if (statsGrab >= 0) {
             barDrag(event.x());
             return true;
@@ -1681,9 +1692,9 @@ public final class CraftingTreeScreen extends Screen {
         int direction = scrollY > 0 ? 1 : scrollY < 0 ? -1 : 0;
         if (direction == 0) return super.mouseScrolled(mx, my, scrollX, scrollY);
         Minecraft mc = Minecraft.getInstance();
-        boolean shift = mc.hasShiftDown();
-        boolean ctrl = mc.hasControlDown();
-        boolean alt = mc.hasAltDown();
+        boolean shift = McCompat.shift();
+        boolean ctrl = McCompat.ctrl();
+        boolean alt = McCompat.alt();
 
         // NEI handleItemWheel: over the stats panel the wheel scrolls it; anywhere outside the tree nothing happens
         if (statsVisible && in(mx, my, statsX, statsY, statsW, statsH)) {
@@ -1717,26 +1728,26 @@ public final class CraftingTreeScreen extends Screen {
     @Override
     public boolean keyPressed(KeyEvent event) {
         int code = event.key();
-        if (code == GLFW.GLFW_KEY_ESCAPE) {
+        if (code == Keys.ESCAPE) {
             onClose();
             return true;
         }
         if (search.isFocused()) {
-            if (code == GLFW.GLFW_KEY_ENTER || code == GLFW.GLFW_KEY_KP_ENTER) {
+            if (code == Keys.ENTER || code == Keys.KP_ENTER) {
                 if (ui.searchItemResult == null) onSearchTextChanged();
-                else searchGoTo(ui.searchItemResult, !Minecraft.getInstance().hasShiftDown());
+                else searchGoTo(ui.searchItemResult, !McCompat.shift());
                 return true;
             }
             search.keyPressed(event);
             return true;
         }
-        InputConstants.Key key = InputConstants.Type.KEYSYM.getOrCreate(code);
+        InputConstants.Key key = InputConstants.Type.KEYBOARD.getOrCreate(code);
         if (McCompat.matches(Minecraft.getInstance().options.keyInventory, key)) {
             onClose();
             return true;
         }
         Minecraft mc = Minecraft.getInstance();
-        if (!mc.hasControlDown() && (CalcKeys.isShowRecipe(key) || CalcKeys.isShowUses(key))) {
+        if (!McCompat.ctrl() && (CalcKeys.isShowRecipe(key) || CalcKeys.isShowUses(key))) {
             // NEI recipe.recipe / recipe.usage over an item of the tree or the stats panel (JEI's show-recipes / show-uses
             // keys); over a crafting slot of the stats panel the show-recipes key opens the recipe's result
             ItemStack stack = hoveredStack();

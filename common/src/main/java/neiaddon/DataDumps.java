@@ -57,10 +57,10 @@ public final class DataDumps {
         lines.addAll(rows);
         try {
             Files.write(file.toPath(), lines, StandardCharsets.UTF_8);
-            say("Dumped " + rows.size() + " rows to " + file.getPath());
+            say(Lang.get("neiaddon.datadumps.dumped", rows.size(), file.getPath()));
         } catch (IOException e) {
             NeiAddon.LOGGER.warn("Could not write the {} dump", name, e);
-            say("Could not write " + file.getPath() + ": " + e.getMessage());
+            say(Lang.get("neiaddon.datadumps.write_failed", file.getPath(), e.getMessage()));
         }
     }
 
@@ -137,7 +137,7 @@ public final class DataDumps {
     /** Everything JEI lists as an item (its item panel), one row per stack: id with its data, name and mod. */
     public static void jeiItems() {
         if (!Calculator.available()) {
-            say("JEI is not ready yet: join a world first.");
+            say(Lang.get("neiaddon.datadumps.jei_not_ready"));
             return;
         }
         List<String> rows = new ArrayList<>();
@@ -154,7 +154,7 @@ public final class DataDumps {
     private static <T> Registry<T> dynamic(ResourceKey<? extends Registry<T>> key) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) {
-            say("Join a world first: this registry comes with the world.");
+            say(Lang.get("neiaddon.datadumps.join_world"));
             return null;
         }
         return mc.level.registryAccess()

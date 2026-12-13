@@ -106,6 +106,10 @@ public final class BookmarkPanel {
     private static int gridPage;
     private static int px, py, pw, gridTop, cols, rows, footY, band, scrW, scrH, top, bottomEdge, columnW;
     private static boolean active;
+    /** The page bar sits in the bottom-left button row instead of under the grid. */
+    private static boolean footInRow;
+    /** With the page bar in the button row: the x the bar may start at (right of the buttons), 0 when it is under the grid. */
+    private static int footMinPrev, footLimit;
     private static int lastMx, lastMy;
 
     // strip drag (grouping)
@@ -175,7 +179,8 @@ public final class BookmarkPanel {
         List<Rect2i> fromJei = JeiAreas.exclusions(screen);
         for (Rect2i r : fromJei) {
             // an area that spans most of the screen is a background, not a tab or button (the rule the widgets below use)
-            if (r.getWidth() <= screen.width / 2 && r.getHeight() <= screen.height * 3 / 4) keepClear.add(r);
+            if (r.getWidth() <= screen.width / 2 && r.getHeight() <= screen.height * 3 / 4
+            ) keepClear.add(r);
         }
         List<Rect2i> found = ScreenAreas.widgets(screen);
         ScreenAreas.log(screen, fromJei, found);
@@ -216,8 +221,41 @@ public final class BookmarkPanel {
         gridTop = py + BAR;
         rows = (y1 - y0 - PAD - BAR * 2 - barH) / SLOT;
         footY = y1 - PAD - BTN;
+        footInRow = false;
+        footMinPrev = 0;
+        // the page bar goes into the button row below when the column reaches down to it and the buttons leave room
+        // beside them, so the grid gets that row of space (#58); JEI's lookup history, when on, stays between the two
+        if (y1 == screen.height - band) {
+            int[] row = ConfigButton.row(screen);
+            int rowFoot = row[0] + (JeiButtons.size() - BTN) / 2;
+            if (rowFoot >= y1 && rowFoot + BTN <= screen.height) {
+                // a narrow column pushes the bar right, to where the buttons end, as long as it stays clear of the container
+                footMinPrev = row[1] + 4;
+                footLimit = x1;
+                if (nsNextX() + BTN <= x1 && !widgetInRow(screen, rowFoot)) {
+                    footY = rowFoot;
+                    footInRow = true;
+                    rows = (y1 - y0 - PAD - BAR - barH) / SLOT;
+                } else {
+                    footMinPrev = 0;
+                }
+            }
+        }
         // a column too narrow for the page arrows hides the panel instead of drawing them over the container
         active = !isHidden() && cols >= 1 && rows >= 1 && columnW >= 64;
+    }
+
+    /**
+     * Does another mod's widget (ATM9's "Dark Mode" button, for one) sit where the page bar would go in the button row? Then
+     * the bar stays under the grid instead of being drawn over that widget.
+     */
+    private static boolean widgetInRow(Screen screen, int rowFoot) {
+        int x0 = nsPrevX();
+        int x1 = pullX() + BTN;
+        for (net.minecraft.client.renderer.Rect2i w : ScreenAreas.widgets(screen)) {
+            if (w.getX() < x1 && x0 < w.getX() + w.getWidth() && w.getY() < rowFoot + BTN && rowFoot < w.getY() + w.getHeight()) return true;
+        }
+        return false;
     }
 
     /** How many slots a free area of this size holds (what the panel would have there), for picking the best way around an obstacle. */
@@ -243,6 +281,18 @@ public final class BookmarkPanel {
      * item gets a row of its own; ingredients that do not fit continue on the next row from the second column.
      */
     private static int nextSlot(int index, Bookmarks.Entry prev, Bookmarks.Entry e, boolean todo) {
+        int next = nextSlotRaw(index, prev, e, todo);
+        // slots under another mod's moved buttons stay empty (the panel keeps its width), see FtbSidebar
+        for (int guard = 0; guard < 256 && blocked(next); guard++) next = nextSlotRaw(next + 1, prev, e, todo);
+        return next;
+    }
+
+    /** Is the slot with this index under the FTB buttons {@link FtbSidebar} drew left of the inventory? */
+    private static boolean blocked(int index) {
+        return false;
+    }
+
+    private static int nextSlotRaw(int index, Bookmarks.Entry prev, Bookmarks.Entry e, boolean todo) {
         index = Math.max(0, index);
         for (int guard = 0; guard < cols * 4 + 4; guard++) {
             boolean firstColumn = index % cols == 0;
@@ -289,6 +339,86 @@ public final class BookmarkPanel {
 
     private static long amountOf(Cell c) {
         return c.calc() != null ? c.calc().calculatedAmount() : c.entry().amount;
+    }
+
+    // ---------------------------------------------------------------- Ctrl / Shift over the panel (#60)
+
+    /** What a slot shows while Ctrl or Shift is held over its group: the amount set, the amount still needed, or the usual one. */
+    private enum Shown { REAL, SHIFT, CALCULATED }
+
+    /** What is under the mouse while Ctrl or Shift is held: the slot (null over an empty cell of a row), its row, group and recipe. */
+    private record Hold(int groupId, int row, Cell cell, String recipe, boolean ctrl, boolean shift) {}
+
+    private static final int SHOWN_INGREDIENT = 0x6645DA75;
+    private static final int SHOWN_RESULT = 0x9966CCFF;
+    private static final int SHOWN_REMAINDER = 0x55A033A0;
+
+    private static Hold hold(Bookmarks.Page page, Cell hover, int mx, int my) {
+        boolean ctrl = ctrl();
+        boolean shift = shift();
+        if (!ctrl && !shift || dragMode != 0 || reorder != null) return null;
+        if (hover != null) return new Hold(hover.groupId(), hover.row(), hover, hover.recipe(), ctrl, shift);
+        // an empty cell of a row: the row speaks for its first slot
+        if (mx < px + STRIP || mx >= px + STRIP + cols * SLOT || my < gridTop) return null;
+        int rel = (my - gridTop) / SLOT;
+        if (rel >= rows) return null;
+        int row = firstRow() + rel;
+        Cell first = null;
+        for (Cell c : cells) {
+            if (c.row() == row && (first == null || c.col() < first.col())) first = c;
+        }
+        if (first == null) return null;
+        return new Hold(first.groupId(), row, null, isCollapsed(page, first.groupId()) ? null : first.recipe(), ctrl, shift);
+    }
+
+    /** NEI's getShownItemType (showShiftItem / showRealItem). */
+    private static Shown shownOf(Bookmarks.Page page, Cell c, Hold h) {
+        if (h != null && c.groupId() == h.groupId()) {
+            Bookmarks.GroupMeta meta = page.metas.get(c.groupId());
+            boolean todo = meta != null && meta.todo;
+            boolean chain = isChain(page, c.groupId());
+            boolean inRecipe = h.recipe() != null && h.recipe().equals(c.recipe());
+            if (h.shift() && (c == h.cell() || chain || c.recipe() == null && todo && c.row() == h.row() || inRecipe)) return Shown.SHIFT;
+            if (h.ctrl() && (c == h.cell() || isCollapsed(page, c.groupId()) || h.recipe() == null && todo && c.row() == h.row() || inRecipe)) {
+                return Shown.REAL;
+            }
+        }
+        return c.calc() != null ? Shown.CALCULATED : null;
+    }
+
+    /** NEI's beforeDraw: the background of a slot while Ctrl or Shift shows its amount (green ingredient, blue result, purple remainder), or 0. */
+    private static int shownColor(Bookmarks.Page page, Cell c, Shown shown) {
+        ChainDetails.Calc calc = c.calc();
+        ChainDetails.Calculated type = null;
+        if (shown == Shown.REAL) {
+            type = realType(page, c);
+        } else if (shown == Shown.SHIFT) {
+            // a chain slot with nothing left to make stays plain; only a slot outside any chain keeps its colour
+            if (calc != null) type = calc.shiftAmount > 0 ? calc.type : null;
+            else if (!isChain(page, c.groupId())) type = realType(page, c);
+        }
+        if (type == null) return 0;
+        return switch (type) {
+            case INGREDIENT -> SHOWN_INGREDIENT;
+            case RESULT -> SHOWN_RESULT;
+            case REMAINDER -> SHOWN_REMAINDER;
+        };
+    }
+
+    /** NEI's realType: what the slot is with the amounts the player set. */
+    private static ChainDetails.Calculated realType(Bookmarks.Page page, Cell c) {
+        boolean chain = isChain(page, c.groupId());
+        if (chain && c.calc() != null) {
+            return c.calc().type == ChainDetails.Calculated.INGREDIENT ? ChainDetails.Calculated.INGREDIENT : ChainDetails.Calculated.RESULT;
+        }
+        return c.entry().type == ChainItem.Type.INGREDIENT || chain && c.recipe() == null ? ChainDetails.Calculated.INGREDIENT
+            : ChainDetails.Calculated.RESULT;
+    }
+
+    /** NEI's drawStackSize: the amount set (Ctrl, or outside a chain), the amount still needed (Shift) or the calculated one. */
+    private static long shownAmount(Cell c, Shown shown) {
+        if (shown == null || shown == Shown.REAL || c.calc() == null) return c.entry().amount;
+        return shown == Shown.SHIFT ? c.calc().shiftAmount : c.calc().calculatedAmount();
     }
 
     /**
@@ -480,6 +610,11 @@ public final class BookmarkPanel {
         return active ? footY : s.height - band;
     }
 
+    /** The panel's right edge while it is shown, else 0: the room right of it is what other buttons may use. */
+    static int rightEdge() {
+        return active ? px + pw : 0;
+    }
+
     public static Rect2i panelRect() {
         return new Rect2i(px, py, pw, Math.max(1, footY + BTN - py));
     }
@@ -488,8 +623,9 @@ public final class BookmarkPanel {
 
     /** NEI's {@code GroupingItem.prepareGroups}: the row->group map as it would look if the drag ended now. */
     private static Map<Integer, Integer> preview() {
+        // drawn every frame: no copy unless a drag changes it
+        if (dragMode == 0 || !dragMoved) return java.util.Collections.unmodifiableMap(rowGroup);
         Map<Integer, Integer> eff = new HashMap<>(rowGroup);
-        if (dragMode == 0 || !dragMoved) return eff;
         int lo = Math.min(dragStartRow, dragEndRow);
         int hi = Math.max(dragStartRow, dragEndRow);
         int g0 = rowGroup.getOrDefault(dragStartRow, Bookmarks.NO_GROUP);
@@ -574,8 +710,8 @@ public final class BookmarkPanel {
         layout(screen);
         if (!active) return;
         GuiGraphicsExtractor g = event.getGuiGraphics();
-        g.nextStratum();
-        Matrix3x2fStack pose = g.pose();
+        Pose.front(g);
+        Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.identity();
         try {
@@ -632,7 +768,8 @@ public final class BookmarkPanel {
         int center = px + reserve + (bw - reserve) / 2;
         // leave room on the right for the P button (pull items); narrow panels (big GUI scales) shift the whole row left
         int latest = px + bw - (nsLabelW() / 2 + 2 + BTN + 2 + BTN);
-        return Math.max(px + nsLabelW() / 2 + 2 + BTN, Math.min(center, latest));
+        int c = Math.max(px + nsLabelW() / 2 + 2 + BTN, Math.min(center, latest));
+        return footMinPrev > 0 ? Math.max(c, footMinPrev + nsLabelW() / 2 + 2 + BTN) : c;
     }
 
     private static int nsPrevX() {
@@ -650,7 +787,7 @@ public final class BookmarkPanel {
 
     /** NEI shows it only with a chest open and bookmarks to pull. */
     private static boolean pullShown(Bookmarks.Page page) {
-        return Pull.available() && !page.entries.isEmpty() && pullX() + BTN <= px + barW();
+        return Pull.available() && !page.entries.isEmpty() && pullX() + BTN <= (footMinPrev > 0 ? Math.max(px + barW(), footLimit) : px + barW());
     }
 
     /** Giving needs creative mode or cheat mode (JEI's or this addon's). */
@@ -729,10 +866,10 @@ public final class BookmarkPanel {
         button(g, font, nsNextX(), footY, BTN, BTN, ">", overNsNext);
         String ns = (Bookmarks.activePage + 1) + "/" + Bookmarks.pageCount();
         g.text(font, ns, nsCenter() - font.width(ns) / 2, footY + 4, 0xFFFFFFFF, true);
-        if (overNsPrev || overNsNext) tip = List.of("Bookmark page " + ns, "§7Scroll: switch page");
+        if (overNsPrev || overNsNext) tip = List.of(Lang.get("neiaddon.bookmarks.page", ns), "§7" + Lang.get("neiaddon.bookmarks.page_scroll"));
         boolean overPull = pullShown(page) && in(mx, my, pullX(), footY, BTN, BTN);
         if (pullShown(page)) button(g, font, pullX(), footY, BTN, BTN, "P", overPull);
-        if (overPull) tip = List.of("Pull all bookmarked items from storage to inventory", "§7Shift: only the missing items");
+        if (overPull) tip = List.of(Lang.get("neiaddon.bookmarks.pull"), "§7" + Lang.get("neiaddon.bookmarks.pull_missing"));
 
         // group strip
         Map<Integer, Integer> eff = preview();
@@ -783,6 +920,7 @@ public final class BookmarkPanel {
 
         // slots
         Cell hover = reorder == null ? cellAt(mx, my) : null;
+        Hold hold = hold(page, hover, mx, my);
         beginSlide(page);
         for (Cell c : cells) {
             if (c.row() < first || c.row() >= last) continue;
@@ -796,9 +934,14 @@ public final class BookmarkPanel {
             boolean hovered = c == hover || (reorder != null && c.entry() == reorder);
             if (hovered) g.fill(x, y, x + SLOT, y + SLOT, HIGHLIGHT);
             boolean recipeResult = c.recipe() != null && c.entry().type != ChainItem.Type.INGREDIENT;
-            // NEI showRecipeMarkerMode 2: results of a recipe get a tinted background
-            if (recipeResult && !hovered && AddonConfig.BM_MARKER_MODE.get() == 2) g.fill(x, y, x + SLOT, y + SLOT, RESULT_BG);
-            if (hovered) g.fill(x, y, x + SLOT, y + SLOT, HIGHLIGHT);
+            Shown shown = shownOf(page, c, hold);
+            int shownColor = shownColor(page, c, shown);
+            // NEI showRecipeMarkerMode 2: results of a recipe get a tinted background (not while Shift shows the amounts)
+            if (recipeResult && !hovered && shownColor == 0 && shown != Shown.SHIFT && AddonConfig.BM_MARKER_MODE.get() == 2) {
+                g.fill(x, y, x + SLOT, y + SLOT, RESULT_BG);
+            }
+            if (shownColor != 0) g.fill(x, y, x + SLOT, y + SLOT, shownColor);
+            else if (hovered) g.fill(x, y, x + SLOT, y + SLOT, HIGHLIGHT);
             ItemStack stack = stackOf(c.entry());
             // Bookmark Scale: what is in the slot is drawn at the slot's size
             int cellX = x, cellY = y;
@@ -813,7 +956,7 @@ public final class BookmarkPanel {
             else FluidStacks.item(g, stack, x + 1, y + 1);
             g.itemDecorations(font, stack, x + 1, y + 1, null);
             // NEI: amounts are drawn small (half size) bottom right, only when above 0
-            long amount = amountOf(c);
+            long amount = shownAmount(c, shown);
             if (amount > 0) {
                 String text = FluidStacks.isMilli(stack) ? FluidStacks.milliLabel(amount) : format(amount);
                 drawSmall(g, font, text, x + 1 + 16 - font.width(text) * 0.5f, y + 1 + 16 - 9 * 0.5f, 0xFFFFFFFF);
@@ -826,7 +969,10 @@ public final class BookmarkPanel {
                 ChainDetails.Calc calc = c.calc();
                 boolean output = calc != null && Bookmarks.chain(page, c.groupId()).outputRecipes.contains(calc.item.recipeId);
                 long real = calc != null ? calc.realMultiplier : c.entry().multiplier();
-                if (output || real > 1) drawSmall(g, font, "x" + format(real), x + 1, y + 1, 0xFF000000 | AddonConfig.BM_MARKER_COLOR.get());
+                // with Ctrl the multiplier the player set, with Shift the one the chain works out, both in white
+                if (shown == Shown.REAL) drawSmall(g, font, "x" + format(real), x + 1, y + 1, 0xFFFFFFFF);
+                else if (shown == Shown.SHIFT) drawSmall(g, font, "x" + format(calc != null ? calc.calculatedMultiplier() : real), x + 1, y + 1, 0xFFFFFFFF);
+                else if (output || real > 1) drawSmall(g, font, "x" + format(real), x + 1, y + 1, 0xFF000000 | AddonConfig.BM_MARKER_COLOR.get());
             }
             if (recipeResult && (c.firstOutput() || AddonConfig.BM_MARKER_MODE.get() == 1)) drawRecipeMarker(g, font, c, x, y);
             else if (jeiStyle(c)) drawRecipeMarker(g, font, c, x, y);
@@ -936,7 +1082,7 @@ public final class BookmarkPanel {
             int biggest = Math.max(icon.getWidth(), icon.getHeight());
             // the Handler Icon Scale setting, never bigger than the slot
             float f = Math.min(6.4f * AddonConfig.BM_HANDLER_ICON_SCALE.get() / 100f, 16f) / biggest;
-            Matrix3x2fStack pose = g.pose();
+            Pose pose = Pose.of(g);
             pose.pushMatrix();
             pose.translate(x + 17 - icon.getWidth() * f, y + 1);
             pose.scale(f, f);
@@ -950,7 +1096,8 @@ public final class BookmarkPanel {
     /** NEI recipeTooltipsMode: 0 never, 1 default view, 2 todo-list view, 3 always. */
     private static boolean recipePictureWanted(Bookmarks.Page page, Cell cell, String recipeId) {
         int mode = AddonConfig.BM_TOOLTIP_MODE.get();
-        boolean todo = page.meta(cell.groupId()).todo;
+        Bookmarks.GroupMeta meta = page.meta(cell.groupId());
+        boolean todo = meta != null && meta.todo;
         return recipeId != null && (mode == 3 || mode == 1 && !todo || mode == 2 && todo);
     }
 
@@ -988,7 +1135,7 @@ public final class BookmarkPanel {
 
     /** Text at half size ({@code scale 0.5}) with its top left corner at (x, y), like NEI's {@code drawNEIOverlayText}. */
     private static void drawSmall(GuiGraphicsExtractor g, Font font, String text, float x, float y, int color) {
-        Matrix3x2fStack pose = g.pose();
+        Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.translate(x, y);
         pose.scale(0.5f, 0.5f);
@@ -1024,6 +1171,8 @@ public final class BookmarkPanel {
         }
         slideNext.clear();
         slideOcc.clear();
+        // the occurrence counts are only read by the slide animation (off by default)
+        if (!AddonConfig.BM_ANIMATION.get()) return;
         Map<Bookmarks.Entry, Integer> counts = new IdentityHashMap<>();
         for (Cell c : cells) slideOcc.put(c, counts.merge(c.entry(), 1, Integer::sum) - 1);
     }
@@ -1073,34 +1222,34 @@ public final class BookmarkPanel {
     /** NEI's tooltip over the group strip / page label: "Bookmarks Group", its hotkeys, then the crafting chain. */
     private static GroupTip groupTip(Bookmarks.Page page, int gid, boolean label) {
         List<String> tip = new ArrayList<>();
-        tip.add("Bookmarks Group");
+        tip.add(Lang.get("neiaddon.bookmarks.group"));
         Map<String, String> k = new HashMap<>();
         String add = HotkeyTips.addKey();
-        if (!label) k.put(HotkeyTips.keys("LMB", "Drag"), "Create/Include Group");
+        if (!label) k.put(HotkeyTips.keys("LMB", "Drag"), Lang.get("neiaddon.bookmarks.group_create"));
         if (gid > 0 || label) {
-            k.put(HotkeyTips.keys("CTRL", "Scroll"), "Change Quantity");
-            k.put(HotkeyTips.keys("CTRL", "ALT", "Scroll"), "Change Quantity with Multiplier");
-            k.put("LMB", "Toggle Group Mode");
-            k.put("RMB", "Toggle Crafting Chain");
-            k.put(HotkeyTips.keys("SHIFT", add), "Remove Group");
-            k.put(HotkeyTips.keys("CTRL", HotkeyTips.chatKey()), "Send Bookmark Group to Chat");
-            k.put(HotkeyTips.keys("ALT", "LMB"), "Toggle Collapse/Expand");
+            k.put(HotkeyTips.keys("CTRL", "Scroll"), Lang.get("neiaddon.tree.change_quantity"));
+            k.put(HotkeyTips.keys("CTRL", "ALT", "Scroll"), Lang.get("neiaddon.tree.change_quantity_step"));
+            k.put("LMB", Lang.get("neiaddon.bookmarks.toggle_group_mode"));
+            k.put("RMB", Lang.get("neiaddon.bookmarks.toggle_chain"));
+            k.put(HotkeyTips.keys("SHIFT", add), Lang.get("neiaddon.bookmarks.remove_group"));
+            k.put(HotkeyTips.keys("CTRL", HotkeyTips.chatKey()), Lang.get("neiaddon.tree.toolbar.link"));
+            k.put(HotkeyTips.keys("ALT", "LMB"), Lang.get("neiaddon.bookmarks.toggle_collapse"));
             if (isChain(page, gid)) {
                 k.put(CalcKeys.TREE.getTranslatedKeyMessage()
-                    .getString(), "Open Crafting Tree");
+                    .getString(), Lang.get("key.neiaddon.open_crafting_tree"));
                 HotkeyTips.craftKeys(k);
                 if (canGive()) k.put(CalcKeys.GIVE.getTranslatedKeyMessage()
-                    .getString(), "Give Missing Ingredients");
+                    .getString(), Lang.get("neiaddon.bookmarks.give_missing"));
             }
             HotkeyTips.pullKeys(k);
         }
         if (!label && gid > 0) {
-            k.put(HotkeyTips.keys("RMB", "Drag"), "Remove/Exclude Group");
-            k.put(HotkeyTips.keys("SHIFT", "LMB", "Drag"), "Move Position");
+            k.put(HotkeyTips.keys("RMB", "Drag"), Lang.get("neiaddon.bookmarks.remove_exclude_group"));
+            k.put(HotkeyTips.keys("SHIFT", "LMB", "Drag"), Lang.get("neiaddon.bookmarks.move_position"));
         }
         tip.addAll(HotkeyTips.hotkeyLines(k));
         List<Section> sections = isChain(page, gid) ? chainSections(page, gid) : List.of();
-        if (!sections.isEmpty()) tip.add("§bCrafting Chain");
+        if (!sections.isEmpty()) tip.add("§b" + Lang.get("neiaddon.bookmarks.crafting_chain"));
         return new GroupTip(tip, sections);
     }
 
@@ -1131,8 +1280,8 @@ public final class BookmarkPanel {
         }
         toolsByDurability(math, inputs, inputs, null);
         List<Section> out = new ArrayList<>();
-        addSection(out, "Results", outputs);
-        addSection(out, "Ingredients", inputs);
+        addSection(out, Lang.get("neiaddon.tree.items.results"), outputs);
+        addSection(out, Lang.get("neiaddon.tree.items.ingredients"), inputs);
         return out;
     }
 
@@ -1273,9 +1422,9 @@ public final class BookmarkPanel {
         remainder.forEach(results::putIfAbsent);
 
         List<Section> out = new ArrayList<>();
-        if (!results.isEmpty()) out.add(sectionOf("Results", byAmount(results), 0));
-        if (!needed.isEmpty()) out.add(sectionOf("Required Crafts", byAmount(needed), 0));
-        if (!ingredients.isEmpty()) out.add(sectionOf("Ingredients", ingredients, missing));
+        if (!results.isEmpty()) out.add(sectionOf(Lang.get("neiaddon.tree.items.results"), byAmount(results), 0));
+        if (!needed.isEmpty()) out.add(sectionOf(Lang.get("neiaddon.bookmarks.required_crafts"), byAmount(needed), 0));
+        if (!ingredients.isEmpty()) out.add(sectionOf(Lang.get("neiaddon.tree.items.ingredients"), ingredients, missing));
         return out;
     }
 
@@ -1475,25 +1624,25 @@ public final class BookmarkPanel {
         }
         List<Component> tip = new ArrayList<>();
         tip.add(body.isEmpty() ? FluidStacks.name(stack) : body.get(0));
-        for (String line : HotkeyTips.hotkeyLines(
+        for (String line : HotkeyTips.hotkeyLinesOf(() ->
             HotkeyTips.panelKeys(page, entry, isCollapsed(page, cell.groupId()), isChain(page, cell.groupId()), single(cell),
                 tipRecipe(cell) != null && entry.type != ChainItem.Type.INGREDIENT))) {
             tip.add(Component.literal(line));
         }
-        if (chooserCell(page, cell)) tip.add(Component.literal("§7Middle click: choose the accepted item"));
+        if (chooserCell(page, cell)) tip.add(Component.literal("§7" + Lang.get("neiaddon.bookmarks.choose_accepted")));
         for (int i = 1; i < body.size(); i++) tip.add(body.get(i));
         if (cell.recipe() != null) {
             ChainDetails.Calc calc = cell.calc();
             long multiplier = calc != null ? calc.realMultiplier : entry.multiplier();
             ChainItem.Type type = calc != null ? calc.item.type : entry.type;
-            tip.add(Component.literal("§7Recipe: x" + multiplier + (type == ChainItem.Type.RESULT ? " (result)" : " (ingredient)")));
+            tip.add(Component.literal("§7" + Lang.get(type == ChainItem.Type.RESULT ? "neiaddon.bookmarks.recipe_result" : "neiaddon.bookmarks.recipe_ingredient", multiplier)));
         }
         boolean jei = jeiStyle(cell);
-        boolean shiftPicture = jei && Minecraft.getInstance().hasShiftDown();
+        boolean shiftPicture = jei && McCompat.shift();
         boolean modePicture = !jei && recipePictureWanted(page, cell, tipRecipe(cell));
         if (jei && !shiftPicture) {
             // JEI's own wording for a bookmarked recipe
-            tip.add(Component.literal("§7§o[Hold \"SHIFT\" for recipe details]"));
+            tip.add(Component.literal("§7§o" + Lang.get("neiaddon.bookmarks.recipe_details")));
         }
         HotkeyTips.addModName(tip, stack);
         List<FormattedCharSequence> lines = new ArrayList<>();
@@ -1523,7 +1672,7 @@ public final class BookmarkPanel {
                 accepted.add(option);
             }
             if (accepted.size() > 1) {
-                drawTip(g, font, lines, List.of(new Section("Accepts following", accepted, List.of(), 2, active, 0)), mx, my);
+                drawTip(g, font, lines, List.of(new Section(Lang.get("neiaddon.tree.accepts"), accepted, List.of(), 2, active, 0)), mx, my);
                 return;
             }
         }
@@ -1543,22 +1692,27 @@ public final class BookmarkPanel {
         if (!active) return false;
         // the slots take the panel's own width; only the header and footer bars may reach wider (barW)
         if (!in(mx, my, px, py, pw, footY + BTN - py) && !in(mx, my, px, hdrY(), barW(), BTN)
-            && !in(mx, my, px, footY, barW(), BTN)) return false;
+            && !in(mx, my, px, footY, barW(), BTN) && !(footInRow && in(mx, my, nsPrevX(), footY, pullX() + BTN - nsPrevX(), BTN))) return false;
         // JEI's own button row (bookmarks / history) at the bottom left stays JEI's
         Screen s = McCompat.screen();
-        return s == null || !JeiButtons.overButtonRow(mx, my, s.height);
+        if (s == null) return true;
+        // the page arrows and P can sit in the room kept for that row when the panel is narrow: they lose a click
+        // only to a JEI button actually under them
+        if (in(mx, my, nsPrevX(), footY, BTN, BTN) || in(mx, my, nsNextX(), footY, BTN, BTN)
+            || in(mx, my, pullX(), footY, BTN, BTN)) return !JeiButtons.overRealButton(mx, my, s.height);
+        return !JeiButtons.overButtonRow(mx, my, s.height);
     }
 
     private static boolean ctrl() {
-        return Minecraft.getInstance().hasControlDown();
+        return McCompat.ctrl();
     }
 
     private static boolean alt() {
-        return Minecraft.getInstance().hasAltDown();
+        return McCompat.alt();
     }
 
     private static boolean shift() {
-        return Minecraft.getInstance().hasShiftDown();
+        return McCompat.shift();
     }
 
     @SubscribeEvent(priority = EventPriority.HIGH)
@@ -1575,6 +1729,8 @@ public final class BookmarkPanel {
         layout(screen);
         double mx = event.getMouseX();
         double my = event.getMouseY();
+        // the N button can sit over the spot where JEI's bookmark button is read with EMI: N keeps the click
+        if (ConfigButton.overButton(screen, mx, my)) return;
         if (JeiButtons.overBookmarkButton(mx, my, screen.height)) {
             // JEI's "show bookmarks" button: JEI's own list is replaced by this panel, so it toggles the panel
             if (event.getButton() == 0) {
@@ -1729,7 +1885,10 @@ public final class BookmarkPanel {
             target.show(List.of(FluidStacks.focus(rt, RecipeIngredientRole.OUTPUT, c.entry().key.sample)));
             return true;
         } catch (RuntimeException ex) {
-            NeiAddon.LOGGER.warn("Could not open the bookmarked recipe {}", recipeId, ex);
+            if (!warnedBookmarkedRecipe) {
+                warnedBookmarkedRecipe = true;
+                NeiAddon.LOGGER.warn("Could not open the bookmarked recipe {} (this is logged once per session)", recipeId, ex);
+            }
             return false;
         }
     }
@@ -1739,6 +1898,8 @@ public final class BookmarkPanel {
         if (e.isBee()) Bees.showRecipes(e.itemId(), role);
         else showRecipes(e.key.sample, role);
     }
+
+    private static boolean warnedBookmarkedRecipe;
 
     static void showRecipes(ItemStack stack, RecipeIngredientRole role) {
         var rt = Calculator.runtime;
@@ -1980,6 +2141,18 @@ public final class BookmarkPanel {
         return -1;
     }
 
+    /**
+     * A key acts where the mouse is when it is pressed, not where it was in the last frame drawn (the mouse may have moved
+     * since, and a frame can show a stale position).
+     */
+    private static void syncMouse() {
+        Minecraft mc = Minecraft.getInstance();
+        var w = mc.getWindow();
+        if (w.getScreenWidth() <= 0 || w.getScreenHeight() <= 0) return;
+        lastMx = (int) (mc.mouseHandler.xpos() * w.getGuiScaledWidth() / w.getScreenWidth());
+        lastMy = (int) (mc.mouseHandler.ypos() * w.getGuiScaledHeight() / w.getScreenHeight());
+    }
+
     @SubscribeEvent(priority = EventPriority.HIGH)
     static void onKeyPressed(ScreenEvent.KeyPressed.Pre event) {
         Screen screen = event.getScreen();
@@ -1987,9 +2160,10 @@ public final class BookmarkPanel {
         // typing in a text box (JEI's, the quantity field, AE2's or the creative search): the keys type
         if (CalcKeys.typing()) return;
         layout(screen);
+        syncMouse();
         if (!active || !inPanel(lastMx, lastMy)) return;
         int code = event.getKeyCode();
-        InputConstants.Key key = InputConstants.Type.KEYSYM.getOrCreate(code);
+        InputConstants.Key key = InputConstants.Type.KEYBOARD.getOrCreate(code);
         Bookmarks.Page page = Bookmarks.page();
         buildCells(page);
         Cell c = cellAt(lastMx, lastMy);

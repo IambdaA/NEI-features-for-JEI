@@ -108,7 +108,7 @@ public final class Ae2Search {
             .hasControlDown()
             || Minecraft.getInstance()
                 .hasAltDown()) return;
-        InputConstants.Key key = InputConstants.Type.KEYSYM.getOrCreate(event.getKeyCode());
+        InputConstants.Key key = InputConstants.Type.KEYBOARD.getOrCreate(event.getKeyCode());
         if (!McCompat.matches(CalcKeys.SEARCH_NAME, key)) return;
         // typing in a text box (the terminal's own search too): T types
         if (CalcKeys.typing()) return;

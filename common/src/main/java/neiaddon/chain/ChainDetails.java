@@ -129,7 +129,9 @@ public final class ChainDetails {
         }
 
         for (ChainItem item : math.initialItems) {
-            calculated.put(item.payload, new Calc(item, Calculated.INGREDIENT));
+            Calc calc = new Calc(item, Calculated.INGREDIENT);
+            calc.shiftAmount = math.requiredAmount.getOrDefault(item, 0L);
+            calculated.put(item.payload, calc);
         }
 
         if (collapsedRecipes.isEmpty()) {
@@ -174,11 +176,18 @@ public final class ChainDetails {
     private void generateResult(ChainItem item) {
         // a chanced result gets no node: the recipe tooltip lists it under its own line (see CraftingTreeScreen)
         if (item.chanced) return;
-        calculated.put(item.payload, new Calc(item, outputRecipes.contains(item.recipeId) ? Calculated.RESULT : Calculated.REMAINDER));
+        Calc calc = new Calc(item, outputRecipes.contains(item.recipeId) ? Calculated.RESULT : Calculated.REMAINDER);
+        // what Shift shows: what the recipe makes beyond what the chain uses
+        calc.shiftAmount = Math.max(0, item.amount() - math.requiredAmount.getOrDefault(item, 0L));
+        calculated.put(item.payload, calc);
     }
 
     private void generateIngredient(ChainItem item) {
-        calculated.put(item.payload, new Calc(item, Calculated.INGREDIENT));
+        Calc calc = new Calc(item, Calculated.INGREDIENT);
+        // what Shift shows: what still has to be gathered, none when another recipe of the chain makes it
+        ChainItem pref = math.preferredItems.get(item);
+        calc.shiftAmount = pref != null && math.requiredAmount.containsKey(pref) ? 0 : math.requiredAmount.getOrDefault(item, item.amount());
+        calculated.put(item.payload, calc);
     }
 
     private static Set<String> getRecipeRelations(ChainMath math, String recipeId, Set<String> topLevelRecipes, Set<String> recipes) {

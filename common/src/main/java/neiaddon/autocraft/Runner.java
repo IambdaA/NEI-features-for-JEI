@@ -13,6 +13,7 @@ import neiaddon.Craft;
 import neiaddon.CraftServer;
 import neiaddon.CraftSlots;
 import neiaddon.FluidStacks;
+import neiaddon.Lang;
 import neiaddon.McCompat;
 import neiaddon.NeiAddon;
 import neiaddon.RecipeData;
@@ -160,8 +161,8 @@ public final class Runner {
             // the terminal refills its grid from its storage after every craft: the clicks can't count the crafts
             NeiAddon.LOGGER.info("Autocrafting not started: Tom's Simple Storage terminal and the server has no NEI Features");
             Minecraft mc = Minecraft.getInstance();
-            if (mc.player != null) mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
-                "§6[NEI Features] §eAutocrafting at Tom's Simple Storage terminals needs this mod on the server."));
+            if (mc.player != null) mc.player.sendSystemMessage(
+                chat(Lang.get("neiaddon.autocraft.toms_needs_server")));
             return false;
         }
         if (Ae2Crafting.isTerminal(open)
@@ -169,8 +170,8 @@ public final class Runner {
             // without the grid or the network's items the chain would be planned wrong
             NeiAddon.LOGGER.info("Autocrafting not started: the AE2 terminal's grid or items could not be read");
             Minecraft mc = Minecraft.getInstance();
-            if (mc.player != null) mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
-                "§6[NEI Features] §eAutocrafting can't read this AE2 terminal."));
+            if (mc.player != null) mc.player.sendSystemMessage(
+                chat(Lang.get("neiaddon.autocraft.ae2.cant_read")));
             return false;
         }
         // every refusal is checked above: only now is the refill turned off. The upgrade puts new ingredients into the
@@ -190,7 +191,7 @@ public final class Runner {
                 NeiAddon.LOGGER.warn("Autocrafting not started: the crafting upgrade refills its grid and the refill could not be turned off");
                 Minecraft mc = Minecraft.getInstance();
                 if (mc.player != null) {
-                    mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(REFILL_CHAT));
+                    mc.player.sendSystemMessage(refillChat());
                 }
                 return false;
             }
@@ -422,7 +423,7 @@ public final class Runner {
         Minecraft client = Minecraft.getInstance();
         if (refillLeftPending && client.player != null) {
             refillLeftPending = false;
-            client.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(REFILL_LEFT_CHAT));
+            client.player.sendSystemMessage(refillLeftChat());
         }
         try {
             tick(event);
@@ -465,7 +466,7 @@ public final class Runner {
                         NeiAddon.LOGGER.info("Autocrafting: transfer of {} was refused", current);
                         // The re-fill refusing over an input the plan crafts defers
                         // the visit instead of giving up on the recipe
-                        if (!deferVisit(current, null)) abandonVisit(current, "the transfer was refused");
+                        if (!deferVisit(current, null)) abandonVisit(current, Lang.get("neiaddon.autocraft.why.transfer_refused"));
                         phase = Phase.NEXT;
                         return;
                     }
@@ -487,7 +488,7 @@ public final class Runner {
                         craft(mc, result);
                     } else if (++waited > TIMEOUT) {
                         NeiAddon.LOGGER.info("Autocrafting: the grid did not go back to one set, giving up on this recipe");
-                        abandonVisit(current, "the grid did not go back to one set");
+                        abandonVisit(current, Lang.get("neiaddon.autocraft.why.grid_not_one_set"));
                         phase = Phase.NEXT;
                     }
                 }
@@ -690,7 +691,7 @@ public final class Runner {
         }
         NeiAddon.LOGGER.warn("Autocrafting: the crafting upgrade's grid refill was left off (menu open: {})", open);
         if (mc.player != null) {
-            mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(REFILL_LEFT_CHAT));
+            mc.player.sendSystemMessage(refillLeftChat());
         } else {
             refillLeftPending = true;
         }
@@ -712,7 +713,7 @@ public final class Runner {
         if (refillWait <= REFILL_WAIT_TICKS) return true;
         NeiAddon.LOGGER.info("Autocrafting: the crafting upgrade's grid refill did not read off, stopping");
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player != null) mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(REFILL_CHAT));
+        if (mc.player != null) mc.player.sendSystemMessage(refillChat());
         restoreRefill(mc);
         startCleanup();
         return true;

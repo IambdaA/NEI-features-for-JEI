@@ -17,10 +17,10 @@ import mezz.jei.api.ingredients.ITypedIngredient;
 import mezz.jei.api.recipe.IRecipeManager;
 import mezz.jei.api.recipe.category.IRecipeCategory;
 import mezz.jei.api.runtime.IJeiRuntime;
+import neiaddon.event.ClientTickEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
-import neiaddon.event.ClientTickEvent;
 import neiaddon.event.EventPriority;
 import neiaddon.event.ScreenEvent;
 import neiaddon.event.SubscribeEvent;
@@ -49,6 +49,7 @@ public final class JeiBookmarks {
 
     @SubscribeEvent
     static void onTick(ClientTickEvent.Post event) {
+        Bookmarks.flushSoon();
         pollNow();
     }
 
@@ -71,7 +72,8 @@ public final class JeiBookmarks {
             poll();
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             failed = true;
-            NeiAddon.LOGGER.warn("Could not move JEI's bookmarks into the bookmark panel; JEI keeps its own bookmark list", e);
+            if (JeiAreas.emiActive()) NeiAddon.LOGGER.debug("JEI's bookmark list is not there (EMI is the active recipe viewer)", e);
+            else NeiAddon.LOGGER.warn("Could not move JEI's bookmarks into the bookmark panel; JEI keeps its own bookmark list", e);
         }
     }
 

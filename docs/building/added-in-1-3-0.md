@@ -19,7 +19,7 @@
   (`IngredientListOverlay.onFilterTextChanged` resets when the text goes from non-empty to empty). It now notes the overlay's page anchor
   (`getPageAnchorElement()`) and page number (`getPageDelegate().getPageNumber()`) first, and once the player's text is back restores the anchor
   (`setPageAnchorElement` + `updateLayoutKeepingPageAnchorVisible`), else steps `nextPage()` up to the page and stops at the last one (JEI 15.20 and 19.25
-  have no anchor, so they use the page steps). All by reflection on the overlay's `contents` field; on a failure one log warning and no restore. Not tested in game on 26.2.
+  have no anchor, so they use the page steps). All by reflection on the overlay's `contents` field; on a failure one log warning and no restore. Not tested in game on 26.3.
 - **Collapsible item groups** (NEI's; `collapsibleItems`, Settings > Inventory, off by default): families of items show as one
   entry in JEI's item list, marked with a green "+" (an open group's shown entry has an orange "-"); the marker and
   tooltip show the group's open/closed state and sit on the entry that represents the group, Alt + click toggles that
