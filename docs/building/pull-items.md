@@ -1,7 +1,7 @@
 ## Pull items (V)
 
 Ported from NEI's `BookmarkPanel.pullBookmarkItems`, `DefaultBookmarkContainerHandler` and `FastTransferManager`
-(`Pull`, the maths in `chain/ChainPull`, tested by `tools/PullCheck.java`). With a chest open: V over a group handle pulls
+(`Pull`, the maths in `chain/ChainPull`, tested by `checks/java/PullCheck.java`). With a chest open: V over a group handle pulls
 the items of the group (a crafting chain pulls the raw materials it needs that the chest holds, the chest's items being
 used before anything is made), V over a bookmark pulls it at its amount, V over any other item (list, inventory, recipe
 screen) pulls the quantity field's amount of it. Shift+V only pulls what the inventory is missing. The "P" button right

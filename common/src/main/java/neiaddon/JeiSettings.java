@@ -38,6 +38,34 @@ final class JeiSettings {
 
     private JeiSettings() {}
 
+    /**
+     * #61: the settings screen another mod (mezz's config GUI) registered for JEI, the one JEI's own wrench opens; null when
+     * there is none or JEI's platform helper cannot be reached. Asked at click time only.
+     */
+    static net.minecraft.client.gui.screens.Screen nativeScreen(net.minecraft.client.gui.screens.Screen parent) {
+        try {
+            Object platform = Class.forName("mezz.jei.common.platform.Services")
+                .getField("PLATFORM")
+                .get(null);
+            Object helper = platform.getClass()
+                .getMethod("getConfigHelper")
+                .invoke(platform);
+            Method get = null;
+            for (Method m : helper.getClass()
+                .getMethods()) {
+                if (m.getName()
+                    .equals("getConfigScreen") && m.getParameterCount() == 2) get = m;
+            }
+            if (get == null) return null;
+            get.setAccessible(true);
+            Object result = get.invoke(helper, "jei", parent);
+            return result instanceof Optional<?> o && o.isPresent() && o.get() instanceof net.minecraft.client.gui.screens.Screen sc ? sc
+                : null;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return null;
+        }
+    }
+
     /** JEI's config files as pages: categories with the same title merged, categories without values left out. */
     static List<Category> categories() {
         Map<String, List<Object>> byTitle = new LinkedHashMap<>();

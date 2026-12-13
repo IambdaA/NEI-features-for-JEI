@@ -3,6 +3,7 @@ package neiaddon;
 import com.mojang.blaze3d.platform.InputConstants;
 import java.util.Optional;
 import mezz.jei.api.ingredients.ITypedIngredient;
+import neiaddon.event.ClientTickEvent;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -13,12 +14,10 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import neiaddon.event.EventPriority;
 import neiaddon.event.SubscribeEvent;
-import neiaddon.event.ClientTickEvent;
 import neiaddon.event.RenderTooltipEvent;
 import neiaddon.event.ScreenEvent;
 import neiaddon.platform.ClientPlatform;
 import org.joml.Matrix3x2fStack;
-import org.lwjgl.glfw.GLFW;
 
 /**
  * NEI's item zoom: the item under the mouse drawn large in the free space beside the inventory (the side the mouse is
@@ -32,10 +31,10 @@ public final class ItemZoom {
     private static final int MAX_ZOOM = 1000;
 
     /** NEI: itemzoom.toggle = Z with Shift. */
-    public static final KeyMapping TOGGLE = new KeyMapping("key.neiaddon.itemzoom_toggle", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_Z, CalcKeys.CATEGORY);
-    public static final KeyMapping HOLD = new KeyMapping("key.neiaddon.itemzoom_hold", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, CalcKeys.CATEGORY);
-    public static final KeyMapping ZOOM_IN = new KeyMapping("key.neiaddon.itemzoom_in", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, CalcKeys.CATEGORY);
-    public static final KeyMapping ZOOM_OUT = new KeyMapping("key.neiaddon.itemzoom_out", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, CalcKeys.CATEGORY);
+    public static final KeyMapping TOGGLE = new KeyMapping("key.neiaddon.itemzoom_toggle", InputConstants.Type.KEYSYM, Keys.Z, CalcKeys.CATEGORY);
+    public static final KeyMapping HOLD = new KeyMapping("key.neiaddon.itemzoom_hold", InputConstants.Type.KEYSYM, Keys.UNKNOWN, CalcKeys.CATEGORY);
+    public static final KeyMapping ZOOM_IN = new KeyMapping("key.neiaddon.itemzoom_in", InputConstants.Type.KEYSYM, Keys.UNKNOWN, CalcKeys.CATEGORY);
+    public static final KeyMapping ZOOM_OUT = new KeyMapping("key.neiaddon.itemzoom_out", InputConstants.Type.KEYSYM, Keys.UNKNOWN, CalcKeys.CATEGORY);
 
     private static boolean holdDown;
     private static boolean boundsFailed;
@@ -53,7 +52,7 @@ public final class ItemZoom {
                 if (r != null && r[0] >= 0 && r[2] > 0) return new int[] { r[0], r[2] };
             }
         } catch (RuntimeException e) {
-            // fall through
+            NeiAddon.LOGGER.warn("Item zoom: could not read the container's size", e);
         }
         boundsFailed = true;
         NeiAddon.LOGGER.warn("Item zoom: could not read the container screen's size, it is switched off");
@@ -71,8 +70,7 @@ public final class ItemZoom {
         Screen s = event.getScreen();
         if (!active(s) || CalcKeys.typing()) return;
         InputConstants.Key key = InputConstants.Type.KEYSYM.getOrCreate(event.getKeyCode());
-        if (Minecraft.getInstance()
-            .hasShiftDown() && McCompat.matches(TOGGLE, key)) {
+        if (McCompat.shift() && McCompat.matches(TOGGLE, key)) {
             AddonConfig.ZOOM_ENABLED.set(!AddonConfig.ZOOM_ENABLED.get());
             AddonConfig.ZOOM_ENABLED.save();
             event.setCanceled(true);
@@ -260,8 +258,8 @@ public final class ItemZoom {
                 textY += font.lineHeight;
             }
             if (showHelp) {
-                String[] lines = { "Item Zoom", "Shift + " + TOGGLE.getTranslatedKeyMessage()
-                    .getString() + " toggles" };
+                String[] lines = { Lang.get("neiaddon.itemzoom.help_title"), Lang.get("neiaddon.itemzoom.help_toggle", TOGGLE.getTranslatedKeyMessage()
+                    .getString()) };
                 textY += 10;
                 for (String line : lines) {
                     String cropped = font.plainSubstrByWidth(line, avail);

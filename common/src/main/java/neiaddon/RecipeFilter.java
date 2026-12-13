@@ -10,6 +10,7 @@ import mezz.jei.api.recipe.IFocus;
 import mezz.jei.api.recipe.IFocusGroup;
 import mezz.jei.api.recipe.category.IRecipeCategory;
 import mezz.jei.api.runtime.IRecipesGui;
+import neiaddon.event.ClientTickEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -18,11 +19,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import neiaddon.event.EventPriority;
 import neiaddon.event.SubscribeEvent;
-import neiaddon.event.ClientTickEvent;
 import neiaddon.event.ScreenEvent;
 import neiaddon.search.SearchQuery;
-import org.joml.Matrix3x2fStack;
-import org.lwjgl.glfw.GLFW;
 
 /**
  * NEI's recipe search: a text field under JEI's recipe screen that narrows the recipes of the shown category to the
@@ -78,15 +76,10 @@ public final class RecipeFilter {
     // ---------------------------------------------------------------- JEI internals (reflection)
 
     private static Object call(Object target, String name) throws ReflectiveOperationException {
-        for (Method m : target.getClass()
-            .getMethods()) {
-            if (m.getName()
-                .equals(name) && m.getParameterCount() == 0) {
-                m.setAccessible(true);
-                return m.invoke(target);
-            }
-        }
-        throw new NoSuchMethodException(name);
+        // looked up once per class (this runs several times a frame on JEI's recipe screen)
+        Method m = JeiAreas.method(target.getClass(), name);
+        if (m == null) throw new NoSuchMethodException(name);
+        return m.invoke(target);
     }
 
     private static boolean hasMethod(Class<?> type, String name) {
@@ -297,21 +290,21 @@ public final class RecipeFilter {
     private record Geo(boolean row, int fx, int fy, int fw, int fh, int tx, int ty, int tw, int px, int pw) {}
 
     private static Object fieldValue(Screen s, String name) throws ReflectiveOperationException {
-        for (Class<?> c = s.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-            try {
-                Field f = c.getDeclaredField(name);
-                f.setAccessible(true);
-                return f.get(s);
-            } catch (NoSuchFieldException ignored) {}
-        }
-        return null;
+        Field f = JeiAreas.cachedField(s.getClass(), name);
+        return f == null ? null : f.get(s);
     }
 
     private static Geo geo(Screen s) throws ReflectiveOperationException {
         Object logic = logicOf(s);
         Object prev = fieldValue(s, "previousPage");
         Object next = fieldValue(s, "nextPage");
-        if (prev != null && next != null && !Boolean.TRUE.equals(call(logic, "isScrolling"))) {
+        boolean scrolling;
+        try {
+            scrolling = Boolean.TRUE.equals(call(logic, "isScrolling"));
+        } catch (NoSuchMethodException e) {
+            scrolling = false; // JEI versions without scrolling recipes always have a page row
+        }
+        if (prev != null && next != null && !scrolling) {
             Object pa = call(prev, "getArea");
             Object na = call(next, "getArea");
             int tx = num(pa, "getX", "x") + num(pa, "getWidth", "width");
@@ -346,8 +339,8 @@ public final class RecipeFilter {
             pump(s);
             Geo geo = geo(s);
             GuiGraphicsExtractor g = event.getGuiGraphics();
-            g.nextStratum();
-            Matrix3x2fStack pose = g.pose();
+            Pose.front(g);
+            Pose pose = Pose.of(g);
             pose.pushMatrix();
             pose.identity();
             try {
@@ -378,7 +371,7 @@ public final class RecipeFilter {
             BookmarkPanel.button(g, font, geo.tx(), geo.ty(), geo.tw(), geo.fh(), "", over || open);
             magnifier(g, geo.tx() + 0, geo.ty() + (geo.fh() - 12) / 2, 0xFF202020);
             if (over) {
-                g.setTooltipForNextFrame(font, List.of(Component.literal(open ? "Close recipe search" : "Recipe search")
+                g.setTooltipForNextFrame(font, List.of(Component.literal(Lang.get(open ? "neiaddon.recipefilter.close" : "neiaddon.recipefilter.title"))
                     .getVisualOrderText()), mouseX, mouseY);
             }
         }
@@ -402,7 +395,7 @@ public final class RecipeFilter {
             if (indexing()) {
                 status = Math.round(cursor * 100f / Math.max(1, baseRecipes.size())) + "%";
             } else if (matchCount == 0) {
-                status = "no match";
+                status = Lang.get("neiaddon.recipefilter.no_match");
                 statusColor = 0xFFFF5555;
             } else if (matchCount > 0) {
                 status = matchCount + " / " + baseRecipes.size();
@@ -412,7 +405,7 @@ public final class RecipeFilter {
         if (!status.isEmpty()) g.text(font, status, x + w - statusW + 1, y + 2, statusColor, true);
 
         if (text.isEmpty() && !focused) {
-            g.text(font, "Search recipes", x + 4, y + 2, 0xFF707070, false);
+            g.text(font, Lang.get("neiaddon.recipefilter.hint"), x + 4, y + 2, 0xFF707070, false);
         } else {
             String shown = font.plainSubstrByWidth(text, w - 8 - statusW, true) + (focused && (System.currentTimeMillis() / 500) % 2 == 0 ? "_" : "");
             g.text(font, shown, x + 4, y + 2, 0xFFE0E0E0, true);
@@ -420,8 +413,8 @@ public final class RecipeFilter {
 
         if (inside(mouseX, mouseY, x, geo.fy(), w, h)) {
             List<FormattedCharSequence> tip = new ArrayList<>();
-            for (String line : new String[] { "Recipe search", "<ingredient   >result   ^catalyst", "| or   - not   { } group", "@mod  #tooltip  $tag  &id  \"text\"  /regex/",
-                "Right click clears", "Click the magnifier again to close" }) {
+            for (String line : new String[] { Lang.get("neiaddon.recipefilter.title"), Lang.get("neiaddon.recipefilter.tip_operators"), Lang.get("neiaddon.recipefilter.tip_or_not"), Lang.get("neiaddon.recipefilter.tip_prefixes"),
+                Lang.get("neiaddon.recipefilter.tip_right_click"), Lang.get("neiaddon.recipefilter.tip_close") }) {
                 tip.add(Component.literal(line)
                     .getVisualOrderText());
             }
@@ -473,12 +466,12 @@ public final class RecipeFilter {
         event.setCanceled(true);
         int code = event.getKeyCode();
         Minecraft mc = Minecraft.getInstance();
-        if (code == GLFW.GLFW_KEY_ESCAPE || code == GLFW.GLFW_KEY_ENTER || code == GLFW.GLFW_KEY_KP_ENTER) {
+        if (code == Keys.ESCAPE || code == Keys.ENTER || code == Keys.KP_ENTER) {
             focused = false;
-        } else if (code == GLFW.GLFW_KEY_BACKSPACE) {
-            if (mc.hasControlDown()) setText("");
+        } else if (code == Keys.BACKSPACE) {
+            if (McCompat.ctrl()) setText("");
             else if (!text.isEmpty()) setText(text.substring(0, text.length() - 1));
-        } else if (code == GLFW.GLFW_KEY_V && mc.hasControlDown()) {
+        } else if (code == Keys.V && McCompat.ctrl()) {
             setText(text + mc.keyboardHandler.getClipboard()
                 .replaceAll("[\\r\\n\\t]+", " "));
         }

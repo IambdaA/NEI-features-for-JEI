@@ -1,0 +1,124 @@
+// The plain-Java checks (shared/checks/java/*Check.java), run by the build of every tree.
+//
+// Each check is a main() that exits non-zero on a wrong result. It is compiled against the tree's own lines of
+// shared/common/src/main/java with the tree's Java version, without Minecraft, then run. `./gradlew build` runs
+// them all (each loader's `check` depends on neiChecks); `./gradlew neiChecks` runs only them. A check's output goes to
+// build/nei-checks/<Check>.log; the build prints one PASS line per check and stops on the first FAIL.
+//
+// Which sources a check compiles with:
+//   - by default the chain package (neiaddon/chain) and the check;
+//   - SearchCheck: the search package; BusCheck: whatever it names, found through the common source folder;
+//   - ModelCheck: the files below over the stand-in Minecraft classes in shared/checks/stubs1201. Those stand-ins have
+//     1.20.1 shapes, so ModelCheck runs in the 1.20.1 tree only.
+//   - LangCheck: only itself; it reads the expanded common sources and the lang folder (neif.src, neif.lang).
+//   - FmtCheck and LayoutCheck need more of the addon than the stand-ins cover, so they are not run (listed as SKIP).
+// A new *Check.java file runs with the default sources unless it is named here.
+
+apply plugin: 'java-base'
+
+// In the workspace the sources come from ../shared through neiSrc (expand.gradle); in a GitHub branch, where the zip
+// tool put this file at gradle/checks.gradle, neiSrc gives the tree's own folders.
+def mc = rootProject.neiMc
+def javaVersion = mc.startsWith('1.20') ? 17 : mc.startsWith('1.21') ? 21 : 25
+def dirOf = { x -> x instanceof File ? provider { x } : x.map { it.outputs.files.singleFile } }
+def expandChecks = neiSrc(rootProject, 'checks/java')
+def expandCommon = neiSrc(rootProject, 'common/src/main/java')
+def checksDir = dirOf(expandChecks)
+def commonDir = dirOf(expandCommon)
+def checkSrc = neiRes(rootProject, 'checks/java') // the check names, known before anything is expanded
+def stubs = neiRes(rootProject, 'checks/stubs1201')
+def modelFiles = ['Bookmarks', 'RecipeData', 'RecipeShape', 'GtChance', 'RecipeTree', 'Favorites', 'TagDefaults', 'SafeFiles']
+def skipped = ['FmtCheck', 'LayoutCheck'] + (mc == '1.20.1' ? [] : ['ModelCheck'])
+
+def all = tasks.register('neiChecks') {
+    group = 'verification'
+    description = "Runs the plain-Java checks (shared/checks/java) against the $mc code"
+}
+
+(checkSrc.listFiles() ?: []).findAll { it.name.endsWith('Check.java') }.sort { it.name }.each { File f ->
+    def name = f.name - '.java'
+    if (name in skipped) {
+        all.configure { doLast { logger.lifecycle("SKIP $name (not run in the $mc tree; see shared/gradle/checks.gradle)") } }
+        return
+    }
+    def out = layout.buildDirectory.dir("nei-checks/$name")
+    def compile = tasks.register("neiCompile$name", JavaCompile) {
+        [expandChecks, expandCommon].each { if (!(it instanceof File)) dependsOn it }
+        javaCompiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(javaVersion) }
+        destinationDirectory = out.map { it.dir('classes') }
+        classpath = files()
+        options.encoding = 'UTF-8'
+        options.compilerArgs << '-nowarn'
+        source(checksDir.map { new File(it, f.name) })
+        if (name == 'PerfCheck') {
+            source(commonDir.map { fileTree(new File(it, 'neiaddon/search')) })
+            source(commonDir.map { fileTree(new File(it, 'neiaddon/chain')) })
+        } else if (name == 'SettingsCodeCheck') {
+            source(commonDir.map { new File(it, 'neiaddon/config/SettingsCode.java') })
+        } else if (name == 'SearchCheck') {
+            source(commonDir.map { fileTree(new File(it, 'neiaddon/search')) })
+        } else if (name == 'BusCheck') {
+            options.sourcepath = files(commonDir)
+        } else if (name == 'ModelCheck') {
+            options.sourcepath = files(stubs)
+            inputs.dir(stubs).withPathSensitivity(PathSensitivity.RELATIVE)
+            source(commonDir.map { fileTree(new File(it, 'neiaddon/chain')) })
+            source(commonDir.map { d -> modelFiles.collect { new File(d, "neiaddon/${it}.java") } })
+        } else {
+            source(commonDir.map { fileTree(new File(it, 'neiaddon/chain')) })
+        }
+        // javac with -sourcepath compiles what it finds there into the output too; nothing else is needed
+    }
+    def log = layout.buildDirectory.file("nei-checks/${name}.log")
+    def run = tasks.register("neiRun$name", JavaExec) {
+        dependsOn compile
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(javaVersion) }
+        classpath = files(compile.flatMap { it.destinationDirectory })
+        mainClass = name
+        def scratch = out.map { it.dir('scratch') }
+        if (name == 'ModelCheck') systemProperty 'neif.checkdir', scratch.get().asFile.path
+        if (name == 'SettingsCodeCheck') {
+            if (!(expandCommon instanceof File)) dependsOn expandCommon
+            doFirst { systemProperty 'neif.src', commonDir.get().path }
+            inputs.dir(commonDir).withPathSensitivity(PathSensitivity.RELATIVE)
+        }
+        if (name == 'LangCheck') {
+            // the expanded common sources (whose keys it checks) and the lang files
+            def lang = new File(neiRes(rootProject, 'common/src/main/resources'), 'assets/neiaddon/lang')
+            systemProperty 'neif.lang', lang.path
+            inputs.dir(lang).withPathSensitivity(PathSensitivity.RELATIVE)
+            if (!(expandCommon instanceof File)) dependsOn expandCommon
+            doFirst { systemProperty 'neif.src', commonDir.get().path }
+            inputs.dir(commonDir).withPathSensitivity(PathSensitivity.RELATIVE)
+        }
+        workingDir = out.get().asFile
+        ignoreExitValue = true
+        inputs.files(compile.map { it.outputs.files })
+        outputs.file(log)
+        def buf = new ByteArrayOutputStream()
+        standardOutput = buf
+        errorOutput = buf
+        doFirst {
+            buf.reset()
+            delete(scratch)
+            workingDir.mkdirs()
+        }
+        doLast {
+            def text = buf.toString('UTF-8')
+            log.get().asFile.text = text
+            def lines = text.readLines().findAll { it.trim() }
+            if (executionResult.get().exitValue != 0) {
+                def why = lines.find { it.contains('FAIL') } ?: (lines ? lines[-1] : '(no output)')
+                throw new GradleException("FAIL $name: $why\n  full output: ${log.get().asFile}")
+            }
+            logger.lifecycle("PASS $name${lines ? " (${lines[-1]})" : ''}")
+        }
+    }
+    all.configure { dependsOn run }
+}
+
+subprojects {
+    plugins.withId('java') {
+        tasks.named('check') { dependsOn rootProject.tasks.named('neiChecks') }
+    }
+}

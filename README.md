@@ -2,7 +2,7 @@
 
 An unofficial port of features from [GTNH NotEnoughItems](https://github.com/GTNewHorizons/NotEnoughItems) to
 [Just Enough Items](https://github.com/mezz/JustEnoughItems), for **Minecraft 26.2 on NeoForge and on Fabric**. Builds
-for 1.20.1, 1.21.1 and 26.1.2 are on the same CurseForge page. Not affiliated with the NotEnoughItems authors.
+for 1.20.1, 1.21.1, 26.1.2, 26.3 and 26.4 are on the same CurseForge page. Not affiliated with the NotEnoughItems authors.
 
 **Download:** [CurseForge](https://www.curseforge.com/minecraft/mc-mods/nei-features-for-jei) · **Bugs and ideas:**
 [issue tracker](../../issues)
@@ -240,9 +240,11 @@ When a run ends short, chat names the recipes that came up short, how many were 
 - Settings: Autocrafting Speed (the most crafts autocrafting asks for in one tick; 0 = no limit, the default; below 64,
   crafting by clicks fills the grid one set at a time and is much slower), Restore Inventory Layout (puts your items
   back in their old slots afterwards).
-- Server owners: `config/neiaddon-server.toml` has `autocraftMillisPerTick` (0 = no limit, the default; 0 to 1000), the
-  most server time one player's autocrafting request may use per tick. At least one step (up to 64 crafts of one
-  recipe) always runs. The server picks up a change within a second, no restart needed. An older version of the mod on a limited
+- Server owners: `config/neiaddon-server.toml` has `autocraftMillisPerTick` (0 to 1000, 0 = no limit), the most server
+  time one player's autocrafting request may use per tick; the rest runs in the next ticks. New files start at 20, which
+  only spreads out chains long enough to freeze the server for a moment. At least one step (up to 64 crafts of one
+  recipe) always runs. The same file has `chatLinks` (turns Ctrl+L links off) and `chatLinkCooldownSeconds` (default 3).
+  The server picks up a change within a second, no restart needed. A version of the mod older than 1.3.5 on a limited
   server crafts by clicks.
 - Recipes JEI can't move into a crafting grid (furnaces, machines) are skipped.
 
@@ -361,6 +363,11 @@ Tested in game on NeoForge and Fabric. Not every feature has been tried in every
 
 Not ported from NEI: NC/chance badges (JEI has no API for them). Results that only drop with a chance are
 listed but never counted in the chain maths.
+
+## Translations
+
+The mod's text is in `common/src/main/resources/assets/neiaddon/lang/`, one file per language. To add or fix a
+language, see [CONTRIBUTING.md](CONTRIBUTING.md); a partial translation is fine, missing lines show in English.
 
 ## Building
 

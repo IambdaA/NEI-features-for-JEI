@@ -23,6 +23,7 @@ import mezz.jei.api.ingredients.IIngredientRenderer;
 import mezz.jei.api.ingredients.IIngredientType;
 import mezz.jei.api.runtime.IIngredientManager;
 import mezz.jei.api.runtime.IJeiRuntime;
+import neiaddon.event.ClientTickEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -46,13 +47,10 @@ import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.alchemy.PotionBrewing;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.equipment.Equippable;
-import neiaddon.event.ClientTickEvent;
 import neiaddon.event.EventPriority;
 import neiaddon.event.ScreenEvent;
 import neiaddon.event.SubscribeEvent;
 import neiaddon.platform.Platform;
-import org.joml.Matrix3x2fStack;
-import org.lwjgl.glfw.GLFW;
 
 /**
  * NEI's subsets menu: a tree of tags (Blocks, Items with its tools, weapons, armor, food, fluids and potions, one tag per
@@ -735,7 +733,7 @@ public final class Subsets {
             hide(keys(t));
             return;
         }
-        if (Minecraft.getInstance().hasShiftDown()) {
+        if (McCompat.shift()) {
             String text = null;
             if (t.kind == MOD && t.ns != null) text = "@" + t.ns;
             else if (t.kind == TAB) text = "\"%" + t.name.replace("\"", "") + "\"";
@@ -757,13 +755,13 @@ public final class Subsets {
     }
 
     private static void entryClick(ListHiding.Entry e, int button) {
-        if (Minecraft.getInstance().hasControlDown()) {
+        if (McCompat.ctrl()) {
             if (BookmarkPanel.canGive() && e.ingredient() instanceof ItemStack s) {
                 JeiGive.give(s.copy(), button == 0 ? Math.max(1, s.getMaxStackSize()) : 1);
             }
             return;
         }
-        if (button == 0 && Minecraft.getInstance().hasShiftDown()) {
+        if (button == 0 && McCompat.shift()) {
             String name = nameOf(e);
             if (name != null && Calculator.runtime != null) {
                 Calculator.runtime.getIngredientFilter()
@@ -791,7 +789,7 @@ public final class Subsets {
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     static void onKey(ScreenEvent.KeyPressed.Pre event) {
-        if (open() && event.getScreen() == owner && event.getKeyCode() == GLFW.GLFW_KEY_ESCAPE) {
+        if (open() && event.getScreen() == owner && event.getKeyCode() == Keys.ESCAPE) {
             close();
             event.setCanceled(true);
         }
@@ -817,8 +815,8 @@ public final class Subsets {
             }
         }
         GuiGraphicsExtractor g = event.getGuiGraphics();
-        g.nextStratum();
-        Matrix3x2fStack pose = g.pose();
+        Pose.front(g);
+        Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.identity();
         try {
@@ -879,7 +877,7 @@ public final class Subsets {
             }
             IJeiRuntime rt = Calculator.runtime;
             if (rt == null) return;
-            Matrix3x2fStack pose = g.pose();
+            Pose pose = Pose.of(g);
             pose.pushMatrix();
             pose.translate(x, y);
             try {
@@ -904,7 +902,7 @@ public final class Subsets {
     @SuppressWarnings({ "unchecked", "deprecation" })
     private static <T> List<Component> tooltipOf(IIngredientManager mgr, IIngredientType<T> type, Object ingredient) {
         IIngredientRenderer<T> renderer = mgr.getIngredientRenderer(type);
-        return renderer.getTooltip((T) ingredient, Minecraft.getInstance().options.advancedItemTooltips ? TooltipFlag.Default.ADVANCED : TooltipFlag.Default.NORMAL);
+        return JeiIngredients.rendererTooltip(renderer, (T) ingredient, Minecraft.getInstance().options.advancedItemTooltips ? TooltipFlag.Default.ADVANCED : TooltipFlag.Default.NORMAL);
     }
 
     @SuppressWarnings("unchecked")
@@ -934,10 +932,10 @@ public final class Subsets {
         if (hoverIdx < nKids) {
             Tag t = hoverCol.tag.kids.get(hoverIdx);
             lines.add(Component.literal(t.name));
-            keys.put("Double LMB", "Show only this Subset");
-            if (t.kind == MOD || t.kind == TAB) keys.put("SHIFT + LMB", "Search by Subset");
-            keys.put("LMB", "Show Subset");
-            keys.put("RMB", "Hide Subset");
+            keys.put("Double LMB", Lang.get("neiaddon.subsets.show_only_subset"));
+            if (t.kind == MOD || t.kind == TAB) keys.put("SHIFT + LMB", Lang.get("neiaddon.subsets.search_subset"));
+            keys.put("LMB", Lang.get("neiaddon.subsets.show_subset"));
+            keys.put("RMB", Lang.get("neiaddon.subsets.hide_subset"));
         } else {
             ListHiding.Entry e = hoverCol.tag.entries.get(hoverIdx - nKids);
             try {
@@ -947,10 +945,10 @@ public final class Subsets {
                 String name = nameOf(e);
                 if (name != null) lines.add(Component.literal(name));
             }
-            if (BookmarkPanel.canGive() && e.ingredient() instanceof ItemStack) keys.put("CTRL + LMB", "Give out an Item");
-            keys.put("SHIFT + LMB", "Search by Item");
-            keys.put("LMB", "Show Item");
-            keys.put("RMB", "Hide Item");
+            if (BookmarkPanel.canGive() && e.ingredient() instanceof ItemStack) keys.put("CTRL + LMB", Lang.get("neiaddon.subsets.give_item"));
+            keys.put("SHIFT + LMB", Lang.get("neiaddon.subsets.search_item"));
+            keys.put("LMB", Lang.get("neiaddon.subsets.show_item"));
+            keys.put("RMB", Lang.get("neiaddon.subsets.hide_item"));
         }
         if (lines.isEmpty()) return;
         for (String line : HotkeyTips.hotkeyLines(keys)) lines.add(Component.literal(line));

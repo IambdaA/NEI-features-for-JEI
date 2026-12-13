@@ -110,9 +110,9 @@ final class HeldItemDelete {
         int my = event.getMouseY();
         if (!active(s, mx, my)) return;
         Minecraft mc = Minecraft.getInstance();
-        List<FormattedCharSequence> lines = List.of(Component.literal("§cClick to delete")
+        List<FormattedCharSequence> lines = List.of(Component.literal("§c" + Lang.get("neiaddon.helditemdelete.click_to_delete"))
             .getVisualOrderText(),
-            Component.literal("§7Right click: remove one")
+            Component.literal("§7" + Lang.get("neiaddon.helditemdelete.right_click_remove_one"))
                 .getVisualOrderText());
         // true: replaces the tooltip JEI already set for the entry under the mouse (a frame draws only the first one set)
         event.getGuiGraphics().setTooltipForNextFrame(mc.font, lines, DefaultTooltipPositioner.INSTANCE, mx, my, true);

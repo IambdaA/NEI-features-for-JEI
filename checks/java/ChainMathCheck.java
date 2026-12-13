@@ -14,10 +14,7 @@ import neiaddon.chain.ChainMath;
 /**
  * Regression test for the chain maths. Plain Java, no Minecraft classes:
  *
- * <pre>
- * javac -d /tmp/chaincheck common/src/main/java/neiaddon/chain/*.java tools/ChainMathCheck.java
- * java -cp /tmp/chaincheck ChainMathCheck
- * </pre>
+ * Run by the build in every tree (shared/gradle/checks.gradle; on its own: ./gradlew neiChecks).
  *
  * Exits non-zero when a number does not match.
  */
