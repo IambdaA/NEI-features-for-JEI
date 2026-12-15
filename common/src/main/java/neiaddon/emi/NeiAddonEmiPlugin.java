@@ -93,7 +93,12 @@ public final class NeiAddonEmiPlugin implements EmiPlugin {
             NeiAddon.LOGGER.warn("The favorite hearts are off on EMI's recipe screen: the addon could not set up its buttons there", e);
         }
         try {
-            EmiCompat.recipeSearch = new EmiRecipeSearch();
+            // EMI Search Plus has its own recipe search, which finds more; two fields doing the same would only confuse (#66)
+            if (neiaddon.platform.Platform.get().modDisplayName("emisearchplus").isPresent()) {
+                NeiAddon.LOGGER.info("EMI Search Plus is installed: the addon's recipe search on EMI's recipe screen stays off");
+            } else {
+                EmiCompat.recipeSearch = new EmiRecipeSearch();
+            }
         } catch (RuntimeException | LinkageError e) {
             NeiAddon.LOGGER.warn("The recipe search is off on EMI's recipe screen: the addon could not set it up there", e);
         }

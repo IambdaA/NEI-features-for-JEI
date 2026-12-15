@@ -36,8 +36,8 @@ public final class ConfigButton {
     }
 
     /** Lang keys, looked up where they are drawn (the language can change while the game runs). */
-    private static final String[] LABELS = { "neiaddon.configbutton.label_options", "neiaddon.configbutton.label_subsets" };
-    private static final String[] TIPS = { "neiaddon.configbutton.tip_options", "neiaddon.configbutton.tip_subsets" };
+    private static final String[] LABELS = { "neiaddon.configbutton.label_options", "neiaddon.configbutton.label_subsets", "neiaddon.configbutton.label_bookmarks" };
+    private static final String[] TIPS = { "neiaddon.configbutton.tip_options", "neiaddon.configbutton.tip_subsets", "neiaddon.configbutton.tip_bookmarks" };
     private static final String[] MODES = { "neiaddon.options.inventory.cheat_mode.recipe_mode", "neiaddon.options.inventory.cheat_mode.utility_mode",
         "neiaddon.options.inventory.cheat_mode.cheat_mode" };
     /** The top subsets button: NEI's name, 150 x 16, centred at the top of the screen. */
@@ -50,6 +50,13 @@ public final class ConfigButton {
 
     /** NEI's options button tooltip: its name, the cheat mode (gold: utility, red: cheat) and how to change it. */
     private static List<FormattedCharSequence> tipLines(int button) {
+        if (button == 2) {
+            return List.of(Lang.text(TIPS[2])
+                .getVisualOrderText(),
+                Lang.text("neiaddon.configbutton.bookmarks_tip")
+                    .withStyle(ChatFormatting.GRAY)
+                    .getVisualOrderText());
+        }
         if (button == 1) {
             return List.of(Lang.text(TIPS[1])
                 .getVisualOrderText(),
@@ -92,9 +99,20 @@ public final class ConfigButton {
         return AddonConfig.SUBSETS.get() && listOn() && topRect(s) == null;
     }
 
-    /** How many buttons the N row has: N, and S when it is drawn. */
+    /** Is the B button drawn: with EMI, whose bottom-left row has no button that hides the bookmark panel (JEI's own has one). */
+    private static boolean bShown(Screen s) {
+        return EmiCompat.installed();
+    }
+
+    /** How many buttons the N row has: N, then S and B when they are drawn. */
     private static int count(Screen s) {
-        return sShown(s) ? LABELS.length : 1;
+        return 1 + (sShown(s) ? 1 : 0) + (bShown(s) ? 1 : 0);
+    }
+
+    /** Which button the i-th place of the row holds: 0 is N, 1 is S, 2 is B (the index into {@link #LABELS}). */
+    private static int kindAt(Screen s, int i) {
+        if (i == 0) return 0;
+        return i == 1 && sShown(s) ? 1 : 2;
     }
 
     /** Is the button a menu hangs from still drawn on this screen? {@code downward}: the top button, else the S button. */
@@ -212,7 +230,7 @@ public final class ConfigButton {
         int y = rowY(s);
         if (my < y || my >= y + JeiButtons.size()) return -1;
         for (int i = 0; i < count(s); i++) {
-            if (mx >= buttonX(i) && mx < buttonX(i) + JeiButtons.size()) return i;
+            if (mx >= buttonX(i) && mx < buttonX(i) + JeiButtons.size()) return kindAt(s, i);
         }
         return -1;
     }
@@ -249,7 +267,10 @@ public final class ConfigButton {
             }
             for (int i = 0; i < count(s); i++) {
                 BookmarkPanel.button(g, Minecraft.getInstance().font, buttonX(i), rowY(s), JeiButtons.size(),
-                    JeiButtons.size(), i == 0 ? "" : Lang.get(LABELS[i]), hover == i);
+                    JeiButtons.size(), i == 0 || kindAt(s, i) == 2 ? "" : Lang.get(LABELS[kindAt(s, i)]), hover == kindAt(s, i));
+            if (kindAt(s, i) == 2) {
+                bookmarkIcon(g, buttonX(i), rowY(s), JeiButtons.size());
+            }
             if (i == 0) {
                 wrench(g, buttonX(0), rowY(s), JeiButtons.size(), hover == 0);
             }
@@ -281,6 +302,14 @@ public final class ConfigButton {
         }
         int hit = over(s, event.getMouseX(), event.getMouseY());
         if (hit < 0) return;
+        if (hit == 2) {
+            if (event.getButton() == 0) {
+                clickSound();
+                BookmarkPanel.toggleHidden();
+            }
+            event.setCanceled(true);
+            return;
+        }
         if (hit == 1) {
             if (event.getButton() == 0) {
                 clickSound();
@@ -317,6 +346,16 @@ public final class ConfigButton {
         pose.scale(0.5f, 0.5f);
         if (emiColours) g.blit(SPRITE_EMI, 0, 0, 0f, 0f, 32, 32, 32, 32);
         else g.blit(SPRITES, 0, 0, (float) (64 + 32 * mode), 72f, 32, 32, 512, 512);
+        pose.popMatrix();
+    }
+
+    /** NEI's bookmark button icon (nei_sprites.png, 32 x 32 at x 32, y 72), drawn at half size like the wrench. */
+    private static void bookmarkIcon(GuiGraphics g, int x, int y, int size) {
+        Pose pose = Pose.of(g);
+        pose.pushMatrix();
+        pose.translate(x + (size - 16) / 2, y + (size - 16) / 2);
+        pose.scale(0.5f, 0.5f);
+        g.blit(SPRITES, 0, 0, 32f, 72f, 32, 32, 512, 512);
         pose.popMatrix();
     }
 

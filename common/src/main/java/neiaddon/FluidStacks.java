@@ -163,6 +163,26 @@ public final class FluidStacks {
         }
     }
 
+    /**
+     * Like {@link #stackOf}, but safe on a dedicated server: it reads only the registries, never StackIds (whose
+     * client and JEI types a server cannot link). A subtyped id (after {@code ~}) gives its plain item without the data.
+     */
+    public static ItemStack serverStackOf(String id) {
+        try {
+            if (isFluidId(id)) return stackOf(id);
+            if (id.startsWith(JeiIngredients.PREFIX)) return ItemStack.EMPTY; // constant, inlined: no JEI class is loaded
+            int at = id.indexOf('~');
+            String name = at < 0 ? id : id.substring(0, at);
+            ResourceLocation key = ResourceLocation.tryParse(name);
+            if (key == null) return ItemStack.EMPTY;
+            return BuiltInRegistries.ITEM.getOptional(key)
+                .map(ItemStack::new)
+                .orElse(ItemStack.EMPTY);
+        } catch (RuntimeException e) {
+            return ItemStack.EMPTY;
+        }
+    }
+
     /** The fluid's own name where it has a block ("Water"), else its id. */
     private static Component nameOf(ResourceLocation id) {
         try {

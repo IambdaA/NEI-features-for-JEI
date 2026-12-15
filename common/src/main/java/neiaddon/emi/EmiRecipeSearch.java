@@ -264,6 +264,18 @@ final class EmiRecipeSearch implements EmiCompat.RecipeSearchHooks {
         }
     }
 
+    /**
+     * A plain word on this screen matches the item's name or its tooltip text (a {@code #word} still means tooltip only,
+     * {@code @}, {@code $} and {@code &} are as everywhere): EMI's own search reads tooltips with a plain word too (#66).
+     */
+    private record Wide(SearchItem item) implements SearchQuery.Item {
+
+        @Override
+        public boolean test(char prefix, String text, boolean regex) {
+            return item.test(prefix, text, regex) || prefix == 0 && item.test('#', text, regex);
+        }
+    }
+
     /** Each ingredient is one slot: its items (EMI's stacks that are items, no duplicates, at most 32); a slot with none is left out. */
     private static void slots(List<? extends EmiIngredient> ingredients, List<List<SearchQuery.Item>> into) {
         if (ingredients == null) return;
@@ -274,7 +286,7 @@ final class EmiRecipeSearch implements EmiCompat.RecipeSearchHooks {
                 if (alts.size() >= MAX_ALTERNATIVES) break;
                 ItemStack item = stack.getItemStack();
                 if (item == null || item.isEmpty() || !seen.add(RecipeData.idOf(item))) continue;
-                alts.add(SearchItem.of(item));
+                alts.add(new Wide(SearchItem.of(item)));
             }
             if (!alts.isEmpty()) into.add(alts);
         }
@@ -434,12 +446,7 @@ final class EmiRecipeSearch implements EmiCompat.RecipeSearchHooks {
         }
 
         if (inside(mouseX, mouseY, x, top, w, h)) {
-            List<FormattedCharSequence> tip = new ArrayList<>();
-            for (String key : new String[] { "neiaddon.emi.search_open", "neiaddon.emi.search_help_ingredient", "neiaddon.emi.search_help_logic", "neiaddon.emi.search_help_prefixes",
-                "neiaddon.emi.search_help_clear", "neiaddon.emi.search_help_close" }) {
-                tip.add(Component.literal(Lang.get(key))
-                    .getVisualOrderText());
-            }
+            List<FormattedCharSequence> tip = neiaddon.RecipeFilter.syntaxTip();
             g.renderTooltip(font, tip, mouseX, mouseY);
         }
     }

@@ -61,6 +61,31 @@ public final class CalcKeys {
     public static final KeyMapping HEAL = unbound("key.neiaddon.heal");
     public static final KeyMapping CREATIVE = unbound("key.neiaddon.toggle_creative");
 
+    /**
+     * The key that adds or removes a bookmark over the panel: ours, or JEI's own bookmark key while ours is unbound
+     * (FTB Continuum 2 ships "Add Bookmark" unbound in its default options, which left no way to remove a bookmark).
+     */
+    public static boolean isAddKey(InputConstants.Key key) {
+        if (!ADD.isUnbound()) return McCompat.matches(ADD, key);
+        KeyMapping jei = jeiBookmarkKey();
+        return jei != null && !jei.isUnbound() && McCompat.matches(jei, key);
+    }
+
+    /** The key's name for the hints: ours, or JEI's bookmark key while ours is unbound. */
+    public static String addKeyName() {
+        KeyMapping jei = ADD.isUnbound() ? jeiBookmarkKey() : null;
+        return (jei != null && !jei.isUnbound() ? jei : ADD).getTranslatedKeyMessage()
+            .getString();
+    }
+
+    private static KeyMapping jeiBookmarkKey() {
+        for (KeyMapping k : Minecraft.getInstance().options.keyMappings) {
+            if (k.getName()
+                .equals("key.jei.bookmark")) return k;
+        }
+        return null;
+    }
+
     /** JEI's show-recipes keys ("key.jei.showRecipe", "key.jei.showRecipe2"); R when JEI has none. */
     public static boolean isShowRecipe(InputConstants.Key key) {
         return jeiKey(key, "key.jei.showRecipe", Keys.R);
