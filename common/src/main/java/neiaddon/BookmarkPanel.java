@@ -106,6 +106,8 @@ public final class BookmarkPanel {
     private static int gridPage;
     private static int px, py, pw, gridTop, cols, rows, footY, band, scrW, scrH, top, bottomEdge, columnW;
     private static boolean active;
+    /** The column has room for the panel (shown or not): with EMI the column stays reserved while the panel is hidden. */
+    private static boolean fits;
     /** The page bar sits in the bottom-left button row instead of under the grid. */
     private static boolean footInRow;
     /** With the page bar in the button row: the x the bar may start at (right of the buttons), 0 when it is under the grid. */
@@ -242,7 +244,8 @@ public final class BookmarkPanel {
             }
         }
         // a column too narrow for the page arrows hides the panel instead of drawing them over the container
-        active = !isHidden() && cols >= 1 && rows >= 1 && columnW >= 64;
+        fits = cols >= 1 && rows >= 1 && columnW >= 64;
+        active = !isHidden() && fits;
     }
 
     /**
@@ -780,6 +783,11 @@ public final class BookmarkPanel {
         return nsCenter() + nsLabelW() / 2 + 2;
     }
 
+    /** NEI hides the bookmark page switch while nothing is bookmarked; here it also stays once there is a second page. */
+    private static boolean nsShown(Bookmarks.Page page) {
+        return Bookmarks.pageCount() > 1 || !page.entries.isEmpty();
+    }
+
     /** NEI's "P" button: right of the bookmark page arrows. */
     private static int pullX() {
         return nsNextX() + BTN + 2;
@@ -860,12 +868,15 @@ public final class BookmarkPanel {
         }
 
         // bottom bar
-        boolean overNsPrev = in(mx, my, nsPrevX(), footY, BTN, BTN);
-        boolean overNsNext = in(mx, my, nsNextX(), footY, BTN, BTN);
-        button(g, font, nsPrevX(), footY, BTN, BTN, "<", overNsPrev);
-        button(g, font, nsNextX(), footY, BTN, BTN, ">", overNsNext);
+        boolean nsOn = nsShown(page);
+        boolean overNsPrev = nsOn && in(mx, my, nsPrevX(), footY, BTN, BTN);
+        boolean overNsNext = nsOn && in(mx, my, nsNextX(), footY, BTN, BTN);
         String ns = (Bookmarks.activePage + 1) + "/" + Bookmarks.pageCount();
-        g.text(font, ns, nsCenter() - font.width(ns) / 2, footY + 4, 0xFFFFFFFF, true);
+        if (nsOn) {
+            button(g, font, nsPrevX(), footY, BTN, BTN, "<", overNsPrev);
+            button(g, font, nsNextX(), footY, BTN, BTN, ">", overNsNext);
+            g.text(font, ns, nsCenter() - font.width(ns) / 2, footY + 4, 0xFFFFFFFF, true);
+        }
         if (overNsPrev || overNsNext) tip = List.of(Lang.get("neiaddon.bookmarks.page", ns), "§7" + Lang.get("neiaddon.bookmarks.page_scroll"));
         boolean overPull = pullShown(page) && in(mx, my, pullX(), footY, BTN, BTN);
         if (pullShown(page)) button(g, font, pullX(), footY, BTN, BTN, "P", overPull);
@@ -1564,12 +1575,7 @@ public final class BookmarkPanel {
             x = 0;
             y = 0;
         }
-        g.fill(x - 3, y - 4, x + width + 3, y + height + 4, 0xF0100010);
-        g.fill(x - 4, y - 3, x + width + 4, y + height + 3, 0xF0100010);
-        g.fill(x - 3, y - 3, x + width + 3, y - 2, 0xF0280070);
-        g.fill(x - 3, y + height + 2, x + width + 3, y + height + 3, 0xF0280070);
-        g.fill(x - 3, y - 3, x - 2, y + height + 3, 0xF0280070);
-        g.fill(x + width + 2, y - 3, x + width + 3, y + height + 3, 0xF0280070);
+        TreeDraw.tooltipBackground(g, x, y, width, height);
         int ty = y;
         for (int i = 0; i < tipLines.size(); i++) {
             g.text(font, tipLines.get(i), x, ty, 0xFFFFFFFF);
@@ -1749,11 +1755,11 @@ public final class BookmarkPanel {
         event.setCanceled(true);
 
         // bottom bar
-        if (in(mx, my, nsPrevX(), footY, BTN, BTN)) {
+        if (nsShown(page) && in(mx, my, nsPrevX(), footY, BTN, BTN)) {
             if (button == 0) Bookmarks.prevPage();
             return;
         }
-        if (in(mx, my, nsNextX(), footY, BTN, BTN)) {
+        if (nsShown(page) && in(mx, my, nsNextX(), footY, BTN, BTN)) {
             if (button == 0) Bookmarks.nextPage();
             return;
         }
@@ -1868,7 +1874,7 @@ public final class BookmarkPanel {
 
     /** Is the point over one of the panel's buttons, its page label, a group strip row or a bookmark? */
     private static boolean overControl(Bookmarks.Page page, double mx, double my) {
-        if (in(mx, my, nsPrevX(), footY, BTN, BTN) || in(mx, my, nsNextX(), footY, BTN, BTN)) return true;
+        if (nsShown(page) && (in(mx, my, nsPrevX(), footY, BTN, BTN) || in(mx, my, nsNextX(), footY, BTN, BTN))) return true;
         if (pullShown(page) && in(mx, my, pullX(), footY, BTN, BTN)) return true;
         if (in(mx, my, px, hdrY(), barW(), BTN)) return true;
         return stripRowAt(mx, my) >= 0 || cellAt(mx, my) != null;
@@ -2085,7 +2091,7 @@ public final class BookmarkPanel {
         Bookmarks.Page page = Bookmarks.page();
         buildCells(page);
         // NEI: scrolling over the bookmark-page buttons switches the page
-        if (in(mx, my, nsPrevX(), footY, nsNextX() + BTN - nsPrevX(), BTN)) {
+        if (nsShown(page) && in(mx, my, nsPrevX(), footY, nsNextX() + BTN - nsPrevX(), BTN)) {
             if (dir > 0) Bookmarks.prevPage();
             else Bookmarks.nextPage();
             event.setCanceled(true);
@@ -2210,7 +2216,7 @@ public final class BookmarkPanel {
             if (AutoCraft.start(math, ctrl())) event.setCanceled(true);
             return;
         }
-        if (McCompat.matches(CalcKeys.ADD, key)) {
+        if (CalcKeys.isAddKey(key)) {
             if (gid >= 0 && shift()) {
                 // NEI bookmark.remove_recipe: Shift + the add key over a group handle removes the group
                 Bookmarks.removeGroup(page, gid);
