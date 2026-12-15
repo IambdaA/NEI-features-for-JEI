@@ -116,6 +116,32 @@ public final class Share {
     /** When each player last shared a link ({@link System#currentTimeMillis}), for the server's cooldown. */
     private static final Map<UUID, Long> LAST_SHARE = new HashMap<>();
 
+    /**
+     * Gives the target stack the item data (NBT before 1.21, components since) the sender's own item line carries, so the
+     * hover shows what the sender's item shows (NEI sends the whole stack). A line that does not read leaves the plain item.
+     */
+    private static void applyData(ItemStack stack, String targetId, String itemLines, ServerPlayer sender) {
+        String prefix = "c=";
+        try {
+            for (String line : itemLines.split("\n")) {
+                String[] p = line.split("\t", -1);
+                if (p.length < 11 || !p[0].equals("item") || !p[1].equals(targetId)) continue;
+                for (int i = 8; i < p.length; i++) {
+                    if (!p[i].startsWith(prefix)) continue;
+                    String snbt = new String(java.util.Base64.getUrlDecoder().decode(p[i].substring(2)), java.nio.charset.StandardCharsets.UTF_8);
+                    net.minecraft.nbt.Tag tag = net.minecraft.nbt.TagParser.parseTag(snbt);
+                    stack.applyComponents(net.minecraft.core.component.DataComponentPatch.CODEC
+                        .parse(sender.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE), tag)
+                        .getOrThrow());
+                    return;
+                }
+                return;
+            }
+        } catch (com.mojang.brigadier.exceptions.CommandSyntaxException | RuntimeException e) {
+            // unreadable data: the hover shows the plain item
+        }
+    }
+
     /** NEIServerUtils.sendChatItemLink. */
     public static void broadcast(ServerPlayer sender, String payload) {
         if (!ServerConfig.chatLinks()) {
@@ -145,7 +171,9 @@ public final class Share {
         MutableComponent clickable = null;
         if (lines.length > 1 && lines[1].startsWith("target\t")) {
             try {
-                ItemStack stack = FluidStacks.stackOf(lines[1].substring(7));
+                String targetId = lines[1].substring(7);
+                ItemStack stack = FluidStacks.serverStackOf(targetId);
+                if (!stack.isEmpty() && lines.length > 2) applyData(stack, targetId, lines[2], sender);
                 if (!stack.isEmpty()) {
                     // built like JEI's own item chat links: plain text carrying the click and the item hover
                     

@@ -207,12 +207,7 @@ final class TreeDraw {
             x = 0;
             y = 0;
         }
-        g.fill(x - 3, y - 4, x + width + 3, y + height + 4, 0xF0100010);
-        g.fill(x - 4, y - 3, x + width + 4, y + height + 3, 0xF0100010);
-        g.fill(x - 3, y - 3, x + width + 3, y - 2, 0xF0280070);
-        g.fill(x - 3, y + height + 2, x + width + 3, y + height + 3, 0xF0280070);
-        g.fill(x - 3, y - 3, x - 2, y + height + 3, 0xF0280070);
-        g.fill(x + width + 2, y - 3, x + width + 3, y + height + 3, 0xF0280070);
+        tooltipBackground(g, x, y, width, height);
 
         int ty = y;
         for (int i = 0; i < lines.size(); i++) {
@@ -239,6 +234,26 @@ final class TreeDraw {
         }
         if (scaled) Pose.of(g).popMatrix();
         Pose.end(g);
+    }
+
+    /**
+     * The frame of a tooltip around a content area, the way the game draws its own: the dark fill with the purple border
+     * that fades from top to bottom (before 26.1), or the game's own tooltip sprites (26.1 and later, so a resource pack's
+     * tooltip style applies here too).
+     */
+    static void tooltipBackground(GuiGraphics g, int x, int y, int width, int height) {
+        int bg = 0xF0100010;
+        int top = 0x505000FF;
+        int bottom = 0x5028007F;
+        g.fill(x - 3, y - 4, x + width + 3, y - 3, bg);
+        g.fill(x - 3, y + height + 3, x + width + 3, y + height + 4, bg);
+        g.fill(x - 3, y - 3, x + width + 3, y + height + 3, bg);
+        g.fill(x - 4, y - 3, x - 3, y + height + 3, bg);
+        g.fill(x + width + 3, y - 3, x + width + 4, y + height + 3, bg);
+        g.fillGradient(x - 3, y - 2, x - 2, y + height + 2, top, bottom);
+        g.fillGradient(x + width + 2, y - 2, x + width + 3, y + height + 2, top, bottom);
+        g.fill(x - 3, y - 3, x + width + 3, y - 2, top);
+        g.fill(x - 3, y + height + 2, x + width + 3, y + height + 3, bottom);
     }
 
     /**

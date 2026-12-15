@@ -372,7 +372,7 @@ public final class RecipeFilter {
             BookmarkPanel.button(g, font, geo.tx(), geo.ty(), geo.tw(), geo.fh(), "", over || open);
             magnifier(g, geo.tx() + 0, geo.ty() + (geo.fh() - 12) / 2, 0xFF202020);
             if (over) {
-                g.renderTooltip(font, List.of(Component.literal(Lang.get(open ? "neiaddon.recipefilter.close" : "neiaddon.recipefilter.title"))
+                g.renderTooltip(font, List.of(Component.literal(Lang.get(open ? "neiaddon.recipefilter.close" : "neiaddon.recipefilter.open"))
                     .getVisualOrderText()), mouseX, mouseY);
             }
         }
@@ -413,14 +413,32 @@ public final class RecipeFilter {
         }
 
         if (inside(mouseX, mouseY, x, geo.fy(), w, h)) {
-            List<FormattedCharSequence> tip = new ArrayList<>();
-            for (String line : new String[] { Lang.get("neiaddon.recipefilter.title"), Lang.get("neiaddon.recipefilter.tip_operators"), Lang.get("neiaddon.recipefilter.tip_or_not"), Lang.get("neiaddon.recipefilter.tip_prefixes"),
-                Lang.get("neiaddon.recipefilter.tip_right_click"), Lang.get("neiaddon.recipefilter.tip_close") }) {
-                tip.add(Component.literal(line)
-                    .getVisualOrderText());
-            }
+            List<FormattedCharSequence> tip = syntaxTip();
             g.renderTooltip(font, tip, mouseX, mouseY);
         }
+    }
+
+    /**
+     * The syntax tooltip of the recipe search (JEI's field and EMI's, see {@code EmiRecipeSearch}), laid out as NEI's
+     * "Filter Syntax" tooltip: the title, one coloured prefix per line with what it does, then how to clear and close.
+     * Only what {@code SearchQuery} reads is listed.
+     */
+    public static List<FormattedCharSequence> syntaxTip() {
+        String[][] rows = { { "§a<§ftext", "ingredients" }, { "§6>§ftext", "results" }, { "§9^§ftext", "catalysts" }, { "§d@§ftext", "mod" },
+            { "§b#§ftext", "tooltip" }, { "§2$§ftext", "tag" }, { "§e&§ftext", "id" }, { "§c-§ftext", "not" }, { "a§f|§fb", "or" },
+            { "§f{a b}", "group" }, { "§6\"§ftext§6\"", "quote" }, { "§3/§ftext§3/", "regex" } };
+        List<FormattedCharSequence> tip = new ArrayList<>();
+        tip.add(Component.literal("§f" + Lang.get("neiaddon.recipefilter.title"))
+            .getVisualOrderText());
+        for (String[] row : rows) {
+            tip.add(Component.literal(row[0] + " §7- " + Lang.get("neiaddon.recipefilter.syntax." + row[1]))
+                .getVisualOrderText());
+        }
+        tip.add(Component.literal("§8" + Lang.get("neiaddon.recipefilter.tip_right_click"))
+            .getVisualOrderText());
+        tip.add(Component.literal("§8" + Lang.get("neiaddon.recipefilter.tip_close"))
+            .getVisualOrderText());
+        return tip;
     }
 
     // ---------------------------------------------------------------- input

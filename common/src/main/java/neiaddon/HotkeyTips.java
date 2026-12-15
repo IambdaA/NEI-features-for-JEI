@@ -74,8 +74,7 @@ public final class HotkeyTips {
     }
 
     public static String addKey() {
-        return CalcKeys.ADD.getTranslatedKeyMessage()
-            .getString();
+        return CalcKeys.addKeyName();
     }
 
     /**
