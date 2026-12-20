@@ -13,11 +13,15 @@ import neiaddon.Craft;
 import neiaddon.CraftServer;
 import neiaddon.CraftSlots;
 import neiaddon.FluidStacks;
+import neiaddon.IntegratedTerminals;
 import neiaddon.Lang;
 import neiaddon.McCompat;
 import neiaddon.NeiAddon;
 import neiaddon.RecipeData;
 import neiaddon.RecipeLookup;
+import neiaddon.Rs1Crafting;
+import neiaddon.Rs2Crafting;
+import neiaddon.StorageCounts;
 import neiaddon.chain.ChainAutocraft;
 import neiaddon.chain.ChainItem;
 import neiaddon.chain.ChainMath;
@@ -79,6 +83,17 @@ public final class Runner {
                 }
             }
             Map<String, Long> network = Ae2Crafting.networkItems(McCompat.screen());
+            networkRead = network != null;
+            if (network != null) network.forEach((id, n) -> items.merge(id, n, Long::sum));
+            return items;
+        }
+        if (cursorCraft) {
+            for (Slot slot : menu.slots) {
+                if (slot.hasItem() && (slot.container instanceof Inventory || gridSlots.contains(slot))) {
+                    items.merge(RecipeData.idOf(slot.getItem()), (long) slot.getItem().getCount(), Long::sum);
+                }
+            }
+            Map<String, Long> network = StorageCounts.networkItemsLive(McCompat.screen());
             networkRead = network != null;
             if (network != null) network.forEach((id, n) -> items.merge(id, n, Long::sum));
             return items;
@@ -155,7 +170,8 @@ public final class Runner {
                 || open.getClass() == net.minecraft.world.inventory.InventoryMenu.class);
         boolean onServer = (Ae2Crafting.isTerminal(open) || vanillaGrid || CraftServer.isStation(open)
             || CraftSlots.hasCraftingUpgrade(open) || CraftServer.isLectern(open)
-            || CraftServer.isTomsTerminal(open))
+            || CraftServer.isTomsTerminal(open) || Rs1Crafting.isTerminal(open)
+            || Rs2Crafting.isTerminal(open) || IntegratedTerminals.isCraftingTab(open))
             && ClientPlatform.get().canSendToServer(Craft.CraftRequest.TYPE);
         if (!onServer && CraftServer.isTomsTerminal(open)) {
             // the terminal refills its grid from its storage after every craft: the clicks can't count the crafts
@@ -172,6 +188,14 @@ public final class Runner {
             Minecraft mc = Minecraft.getInstance();
             if (mc.player != null) mc.player.sendSystemMessage(
                 chat(Lang.get("neiaddon.autocraft.ae2.cant_read")));
+            return false;
+        }
+        if (Rs1Crafting.isTerminal(open) && (Rs1Crafting.broken() || CraftSlots.grid(open).isEmpty())) {
+            NeiAddon.LOGGER.info("Autocrafting not started: the Refined Storage 1 crafting grid could not be read");
+            return false;
+        }
+        if (Rs2Crafting.isTerminal(open) && (Rs2Crafting.broken() || CraftSlots.grid(open).isEmpty())) {
+            NeiAddon.LOGGER.info("Autocrafting not started: the Refined Storage 2 crafting grid could not be read");
             return false;
         }
         // every refusal is checked above: only now is the refill turned off. The upgrade puts new ingredients into the
@@ -203,6 +227,18 @@ public final class Runner {
         refillWait = 0;
         resumeAfterRefill = Phase.SYNC;
         ae2 = Ae2Crafting.isTerminal(open);
+        rs1 = Rs1Crafting.isTerminal(open);
+        rs2 = Rs2Crafting.isTerminal(open);
+        integratedTerminal = IntegratedTerminals.isCraftingTab(open);
+        cursorCraft = rs1 || rs2 || integratedTerminal;
+        termCleared = false;
+        termClearTries = 0;
+        termCarried = ItemStack.EMPTY;
+        termAdds = 0;
+        termSent = 0;
+        termRefillWait = 0;
+        termCraftWait = 0;
+        termSettleQuiet = 0;
         // a vanilla table or inventory grid, Tinkers' Crafting Station (by name; a side inventory counts as storage),
         // an AE2 crafting terminal, a Sophisticated crafting upgrade or Ars Nouveau's crafting lectern
         // (see onServer above).
@@ -248,8 +284,8 @@ public final class Runner {
                 // Say which ingredient is short here, to tell a real shortage from JEI
                 // refusing a fill this side thinks it can do (a worn tool's id stands for its plain item)
                 if (!can) NeiAddon.LOGGER.info("Autocrafting: cannot craft {} now (recipe found: {}; {})", recipeId, target != null, missingFor(recipeId));
-                if (can && ae2) {
-                    // AE2 fills the grid from the network whatever it holds, so one craft's ingredients are checked here
+                if (can && (ae2 || cursorCraft)) {
+                    // Terminal grids fill from the network whatever they hold, so one craft's ingredients are checked here
                     Map<String, Long> have = Runner.inventory();
                     String missing = ae2Missing(recipeId, have);
                     // a tool by item, any wear: a recipe whose tool the chain makes later waits for it (else the grid
@@ -378,6 +414,16 @@ public final class Runner {
         math = null;
         menu = null;
         ae2 = false;
+        rs1 = false;
+        rs2 = false;
+        integratedTerminal = false;
+        cursorCraft = false;
+        termCleared = false;
+        termClearTries = 0;
+        termSent = 0;
+        termCraftWait = 0;
+        termSettleQuiet = 0;
+        termCarried = ItemStack.EMPTY;
         serverCraft = false;
         craftPending = 0;
         craftSent = null;
@@ -504,6 +550,7 @@ public final class Runner {
                 case TOPUP -> topUp(mc, result);
                 case AE2_CLEAR -> ae2Clear(mc);
                 case AE2_STORE -> storeStep(mc);
+                case TERM_CLEAR -> termClearPhase();
                 case RECHECK -> {
                     // the screen was fetched from the server to see the result slot as the server has it
                     if (menu.getStateId() == clickState && ++waited <= TIMEOUT) return;
@@ -563,7 +610,7 @@ public final class Runner {
             phase = Phase.SYNC;
             return true;
         }
-        if (!ae2) {
+        if (!ae2 && !cursorCraft) {
             for (Slot slot : gridSlots) {
                 if (slot.hasItem()) {
                     if (fillClearTries >= GRID_CLEAR_ROUNDS) {
@@ -582,6 +629,14 @@ public final class Runner {
                     return true;
                 }
             }
+        }
+        if (cursorCraft && !serverCraft && gridHasItems() && termClearTries < GRID_CLEAR_ROUNDS) {
+            if (clearTerminalGrid()) {
+                waited = 0;
+                phase = Phase.TERM_CLEAR;
+                return true;
+            }
+            termClearTries = GRID_CLEAR_ROUNDS;
         }
         // The visit was picked before the server's screen was fetched for its fill (see the end of this method)
         if (pendingVisit != null) {
@@ -724,5 +779,25 @@ public final class Runner {
             if (slot.hasItem()) return true;
         }
         return false;
+    }
+
+    static boolean clearTerminalGrid() {
+        if (rs1) return Rs1Crafting.clearGrid(menu);
+        if (rs2) return Rs2Crafting.clearGrid(menu);
+        if (integratedTerminal) return IntegratedTerminals.clearGrid(menu);
+        return false;
+    }
+
+    static void termClearPhase() {
+        if (!gridHasItems()) {
+            termClearTries = 0;
+            phase = Phase.NEXT;
+            return;
+        }
+        if (++waited > TIMEOUT) {
+            termClearTries++;
+            NeiAddon.LOGGER.info("Autocrafting: the terminal grid did not empty before the next transfer (grid:{})", describeGrid());
+            phase = Phase.NEXT;
+        }
     }
 }

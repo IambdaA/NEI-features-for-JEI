@@ -317,6 +317,7 @@ public final class NeiSettings extends Screen {
             .choice("show_recipe_tooltips_in_bookmarks", AddonConfig.BM_TOOLTIP_MODE, "none", "in_horizontal_view", "in_vertical_view", "always")
             .choice("show_recipe_marker", AddonConfig.BM_MARKER_MODE, "first_result", "every_result_r", "background")
             .number("chain_tooltip_rows", AddonConfig.BM_TIP_ROWS, 0, 50)
+            .toggle("chain_tooltip_vertical", AddonConfig.BM_TIP_VERTICAL)
             .toggle("jeis_bookmark_button_fills_this_panel", AddonConfig.BM_JEI_BOOKMARKS)
             .toggle("warn_about_jei_plus_plus", AddonConfig.WARN_JEI_PLUS_PLUS)
             .number("panel_margin_top", AddonConfig.BM_MARGIN_TOP, 0, 400)
@@ -648,7 +649,8 @@ public final class NeiSettings extends Screen {
         g.blitSprite(GuiPipeline.TEXTURED, type == 0 ? BTN_OFF : type == 2 ? BTN_HOVER : BTN, x, y, w, h);
         if (label == null || label.isEmpty()) return;
         String t = font.width(label) > w - 4 ? font.plainSubstrByWidth(label, w - 4) : label;
-        g.text(font, t, x + (w - font.width(t)) / 2, y + (h - 8) / 2, type == 0 ? 0xFFA0A0A0 : type == 2 ? 0xFFFFFFA0 : 0xFFE0E0E0, true);
+        int textColor = type == 0 ? 0xFFA0A0A0 : type == 2 ? 0xFFFFFFA0 : 0xFFE0E0E0;
+        g.text(font, t, x + (w - font.width(t)) / 2, y + (h - 8) / 2, textColor, true);
     }
 
     private static void icon(GuiGraphicsExtractor g, int u, int v, int x, int y) {
