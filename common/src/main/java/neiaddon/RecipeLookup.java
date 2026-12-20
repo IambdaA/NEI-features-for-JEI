@@ -197,7 +197,19 @@ public final class RecipeLookup {
             boolean transferring = false;
             try {
                 IRecipeTransferHandler<AbstractContainerMenu, T> handler = handler(rt, menu);
-                if (handler == null) return NO_JEI;
+                if (handler == null) {
+                    if (Rs2Crafting.isTerminal(menu) && Rs2Crafting.isCraftingCategory(category)) {
+                        if (emiJeiSlots == null) {
+                            IRecipeLayoutDrawable<T> drawable = layout();
+                            if (drawable == null) return NO_JEI;
+                            emiJeiSlots = drawable.getRecipeSlotsView();
+                        }
+                        transferring = doTransfer;
+                        if (doTransfer) return Rs2Crafting.transfer(menu, category, emiJeiSlots) ? null : Boolean.FALSE;
+                        return Rs2Crafting.canTransfer(menu, category, emiJeiSlots) ? null : Boolean.FALSE;
+                    }
+                    return NO_JEI;
+                }
                 if (emiJeiSlots == null) {
                     IRecipeLayoutDrawable<T> drawable = layout();
                     if (drawable == null) return NO_JEI;
@@ -229,7 +241,8 @@ public final class RecipeLookup {
             IJeiRuntime rt = Calculator.runtime;
             if (rt == null) return false;
             IRecipeTransferHandler<AbstractContainerMenu, T> handler = handler(rt, menu);
-            return handler != null && handler.transferRecipe(menu, recipe, slots, player, false, false) == null;
+            if (handler == null) return Rs2Crafting.isTerminal(menu) && Rs2Crafting.canTransfer(menu, category, slots);
+            return handler.transferRecipe(menu, recipe, slots, player, false, false) == null;
         }
 
         /** Moves the ingredients for one craft into the grid (JEI sends the request to the server). */
@@ -248,33 +261,21 @@ public final class RecipeLookup {
             if (emi != null) {
                 error = jeiUnderEmi(menu, player, false, false);
                 if (error == NO_JEI) return emi.whyNot(menu);
+                if (error == Boolean.FALSE && Rs2Crafting.isTerminal(menu)) {
+                    return Rs2Crafting.whyNot(rt, menu, category, emiJeiSlots != null ? emiJeiSlots : slots);
+                }
             } else {
                 if (rt == null) return null;
                 IRecipeTransferHandler<AbstractContainerMenu, T> handler = handler(rt, menu);
-                if (handler == null) return Lang.get("neiaddon.autocraft.why.not_in_grid");
+                if (handler == null) {
+                    if (Rs2Crafting.isTerminal(menu)) return Rs2Crafting.whyNot(rt, menu, category, slots);
+                    return Lang.get("neiaddon.autocraft.why.not_in_grid");
+                }
                 error = handler.transferRecipe(menu, recipe, slots, player, false, false);
             }
             if (error == null || rt == null) return null;
             Map<String, Integer> missing = new java.util.LinkedHashMap<>();
-            try {
-                for (Class<?> c = error.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-                    for (java.lang.reflect.Field f : c.getDeclaredFields()) {
-                        if (!java.util.Collection.class.isAssignableFrom(f.getType())) continue;
-                        f.setAccessible(true);
-                        Object value = f.get(error);
-                        if (!(value instanceof java.util.Collection<?> list)) continue;
-                        for (Object o : list) {
-                            if (o instanceof mezz.jei.api.gui.ingredient.IRecipeSlotView view) {
-                                missing.merge(view.getDisplayedIngredient()
-                                    .map(ti -> nameOf(rt, ti))
-                                    .orElse("?"), 1, Integer::sum);
-                            }
-                        }
-                    }
-                }
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-                missing.clear();
-            }
+            collectMissingSlots(rt, error, missing);
             if (missing.isEmpty()) {
                 try {
                     return Lang.get("neiaddon.autocraft.why.jei_says", String.valueOf(JeiAreas.invoke(error, "getType")));
@@ -290,6 +291,82 @@ public final class RecipeLookup {
                     .append(e.getValue());
             }
             return Lang.get("neiaddon.autocraft.why.missing", out);
+        }
+
+        private static void collectMissingSlots(IJeiRuntime rt, Object error, Map<String, Integer> missing) {
+            try {
+                // Pass 1: direct IRecipeSlotView collections and wrapper objects (RS2 TransferInput, MISSING first)
+                for (boolean includeCraftable : new boolean[] { false, true }) {
+                    for (Class<?> c = error.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                        for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                            if (!java.util.Collection.class.isAssignableFrom(f.getType())) continue;
+                            f.setAccessible(true);
+                            Object value = f.get(error);
+                            if (value instanceof java.util.Collection<?> list) {
+                                scanSlotCollection(rt, list, includeCraftable, missing);
+                            }
+                        }
+                    }
+                    if (!missing.isEmpty()) return;
+                }
+                // Pass 2: nested transfer result objects (Integrated Terminals RecipeTransferErrorTransferResult.result)
+                for (Class<?> c = error.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                    for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                        Class<?> ft = f.getType();
+                        if (ft.isPrimitive() || ft == String.class || java.util.Collection.class.isAssignableFrom(ft)) continue;
+                        f.setAccessible(true);
+                        Object nested = f.get(error);
+                        if (nested == null) continue;
+                        for (String methodName : new String[] { "getSlotsMissing", "getSlotsCraftable" }) {
+                            try {
+                                Object listObj = nested.getClass().getMethod(methodName).invoke(nested);
+                                if (listObj instanceof java.util.Collection<?> list) {
+                                    scanSlotCollection(rt, list, true, missing);
+                                }
+                            } catch (NoSuchMethodException ignored) {}
+                            if (!missing.isEmpty()) return;
+                        }
+                    }
+                }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                missing.clear();
+            }
+        }
+
+        private static void scanSlotCollection(IJeiRuntime rt, java.util.Collection<?> list, boolean includeCraftable,
+            Map<String, Integer> missing) {
+            for (Object o : list) {
+                if (o == null) continue;
+                mezz.jei.api.gui.ingredient.IRecipeSlotView view = null;
+                if (o instanceof mezz.jei.api.gui.ingredient.IRecipeSlotView direct) {
+                    view = direct;
+                } else {
+                    String kind = null;
+                    try {
+                        Object t = o.getClass().getMethod("type").invoke(o);
+                        if (t != null) kind = String.valueOf(t);
+                    } catch (ReflectiveOperationException | RuntimeException ignored) {}
+                    if (kind != null && !kind.equals("MISSING") && !(includeCraftable && kind.equals("AUTOCRAFTABLE"))) continue;
+                    view = extractSlotView(o);
+                }
+                if (view != null) {
+                    missing.merge(view.getDisplayedIngredient()
+                        .map(ti -> nameOf(rt, ti))
+                        .orElse("?"), 1, Integer::sum);
+                }
+            }
+        }
+
+        private static mezz.jei.api.gui.ingredient.IRecipeSlotView extractSlotView(Object wrapper) {
+            for (String mName : new String[] { "getSlotView", "view" }) {
+                try {
+                    java.lang.reflect.Method m = wrapper.getClass().getMethod(mName);
+                    m.setAccessible(true);
+                    Object v = m.invoke(wrapper);
+                    if (v instanceof mezz.jei.api.gui.ingredient.IRecipeSlotView view) return view;
+                } catch (ReflectiveOperationException | RuntimeException ignored) {}
+            }
+            return null;
         }
 
         private static <I> String nameOf(IJeiRuntime rt, mezz.jei.api.ingredients.ITypedIngredient<I> ingredient) {
@@ -308,7 +385,8 @@ public final class RecipeLookup {
             IJeiRuntime rt = Calculator.runtime;
             if (rt == null) return false;
             IRecipeTransferHandler<AbstractContainerMenu, T> handler = handler(rt, menu);
-            return handler != null && handler.transferRecipe(menu, recipe, slots, player, max, true) == null;
+            if (handler == null) return Rs2Crafting.isTerminal(menu) && Rs2Crafting.transfer(menu, category, slots);
+            return handler.transferRecipe(menu, recipe, slots, player, max, true) == null;
         }
 
         /**

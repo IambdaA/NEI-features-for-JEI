@@ -78,9 +78,11 @@ public final class HeldItemDelete {
         if (s instanceof CreativeModeInventoryScreen) {
             done = true;
         } else if (button == 1 && held.getCount() > 1) {
-            done = JeiGive.deleteHeld(held) && JeiGive.giveToMouse(held, held.getCount() - 1);
+            done = (EmiCompat.installed() && !JeiGive.jeiCheating() && EmiCompat.setCursorEmi(held.copyWithCount(held.getCount() - 1)))
+                || (JeiGive.deleteHeld(held) && JeiGive.giveToMouse(held, held.getCount() - 1));
         } else {
-            done = JeiGive.deleteHeld(held);
+            done = (EmiCompat.installed() && !JeiGive.jeiCheating() && EmiCompat.setCursorEmi(ItemStack.EMPTY))
+                || JeiGive.deleteHeld(held);
         }
         if (!done) return false;
         // what the server will do anyway, shown right away

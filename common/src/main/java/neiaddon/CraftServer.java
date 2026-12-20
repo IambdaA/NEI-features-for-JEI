@@ -441,6 +441,8 @@ public final class CraftServer {
         private boolean lecternTaking;
         /** Whether the open menu is Tom's Simple Storage's crafting terminal (see {@link CraftServer#isTomsTerminal}). */
         boolean toms;
+        /** Whether the open menu is RS1, RS2, or Integrated Terminals (see {@link TerminalCraftServer}). */
+        boolean rs1, rs2, integratedTerminal;
         /** Tom's: the block entity the menu crafts for, whether a take is running, and its methods (see readToms). */
         private Object tomsTile;
         private boolean tomsTaking;
@@ -473,10 +475,14 @@ public final class CraftServer {
             sophisticated = !station && !ae2 && isStorageMenu(menu);
             lectern = !station && !ae2 && !sophisticated && isLectern(menu);
             toms = !station && !ae2 && !sophisticated && !lectern && isTomsTerminal(menu);
+            rs1 = !station && !ae2 && !sophisticated && !lectern && !toms && TerminalCraftServer.isRs1(menu);
+            rs2 = !station && !ae2 && !sophisticated && !lectern && !toms && !rs1 && TerminalCraftServer.isRs2(menu);
+            integratedTerminal = !station && !ae2 && !sophisticated && !lectern && !toms && !rs1 && !rs2
+                && TerminalCraftServer.isIntegratedTerminal(menu);
             if (menu.containerId != containerId || player.isSpectator()
                 || !player.isAlive() || player.isRemoved() || !menu.stillValid(player)
-                || !station && !ae2 && !sophisticated && !lectern && !toms && menu.getClass() != CraftingMenu.class
-                && menu.getClass() != InventoryMenu.class) {
+                || !station && !ae2 && !sophisticated && !lectern && !toms && !rs1 && !rs2 && !integratedTerminal
+                && menu.getClass() != CraftingMenu.class && menu.getClass() != InventoryMenu.class) {
                 return answer(Reason.UNSUPPORTED_MENU, null);
             }
             Level level = player.level();
@@ -489,6 +495,9 @@ public final class CraftServer {
             if (sophisticated) return runStorage(server, recipe, level);
             if (lectern) return runLectern(server, recipe, level);
             if (toms) return runToms(server, recipe, level);
+            if (rs1) return runRs1(server, recipe, level);
+            if (rs2) return runRs2(server, recipe, level);
+            if (integratedTerminal) return runIntegratedTerminal(server, recipe, level);
 
             List<Slot> gridSlots = new ArrayList<>();
             List<Slot> inventorySlots = new ArrayList<>();
@@ -690,6 +699,208 @@ public final class CraftServer {
                 }
                 ae2Made = ItemStack.EMPTY;
                 return answer(crafted == 0 && !ae2Clicked ? Reason.UNSUPPORTED_MENU : Reason.ERROR, null);
+            }
+        }
+
+        private ChainAnswer runRs1(MinecraftServer server, CraftingRecipe recipe, Level level) {
+            try {
+                if (!recipe.canCraftInDimensions(STATION_SIDE, STATION_SIDE)) return answer(Reason.BAD_RECIPE, null);
+                Ingredient[] target = layout(recipe, STATION_SIDE, STATION_SIDE);
+                if (target == null || countFilled(target) == 0) return answer(Reason.BAD_RECIPE, null);
+                Object grid = TerminalCraftServer.rs1Grid(menu);
+                List<Slot> gridSlots = TerminalCraftServer.rs1GridSlots(menu);
+                Slot result = TerminalCraftServer.rs1Result(menu);
+                if (grid == null || gridSlots.size() != STATION_SIDE * STATION_SIDE || result == null
+                    || !menu.getCarried().isEmpty()) {
+                    return answer(Reason.UNSUPPORTED_MENU, null);
+                }
+                List<Slot> main = new ArrayList<>();
+                for (Slot slot : menu.slots) {
+                    if (slot.container instanceof Inventory && slot.getContainerSlot() < MAIN_SLOTS) main.add(slot);
+                }
+                inventory = main;
+                Set<Item> preferred = new HashSet<>();
+                for (ResourceLocation id : step.preferred()) {
+                    BuiltInRegistries.ITEM.getOptional(id).ifPresent(preferred::add);
+                }
+                ItemStack[][] inputs = new ItemStack[STATION_SIDE * STATION_SIDE][];
+                for (int i = 0; i < target.length && i < inputs.length; i++) {
+                    if (target[i] != null) {
+                        List<ItemStack> opts = TerminalCraftServer.orderedItems(target[i], preferred);
+                        inputs[i] = opts.toArray(new ItemStack[0]);
+                    }
+                }
+                int times = Math.max(1, Math.min(step.times(), Craft.MAX_TIMES));
+                while (crafted < times) {
+                    ItemStack shown = showing(recipe, gridSlots, level);
+                    if (!agrees(shown, result.getItem())) {
+                        TerminalCraftServer.rs1Clear(grid, player);
+                        TerminalCraftServer.rs1Transfer(grid, player, inputs);
+                        boolean filledExtra = false;
+                        for (int i = 0; i < gridSlots.size() && i < target.length; i++) {
+                            Ingredient ing = target[i];
+                            if (ing == null || ing.isEmpty() || gridSlots.get(i).hasItem()) continue;
+                            // RS1's transfer matches exact NBT, so worn GT tools are left out; pull any matching item here
+                            ItemStack one = TerminalCraftServer.rs1ExtractMatching(grid, ing, preferred);
+                            if (one.isEmpty()) {
+                                Slot from = pick(inventory, ing, preferred, null);
+                                if (from != null) one = from.remove(1);
+                            }
+                            if (!one.isEmpty()) {
+                                gridSlots.get(i).set(one);
+                                filledExtra = true;
+                            }
+                        }
+                        if (filledExtra) TerminalCraftServer.rs1MatrixChanged(grid);
+                        shown = showing(recipe, gridSlots, level);
+                        if (!agrees(shown, result.getItem())) {
+                            TerminalCraftServer.rs1Clear(grid, player);
+                            return notShown(target, gridSlots);
+                        }
+                    }
+                    if (!roomFor(shown) && freeFor(shown) + TerminalCraftServer.rs1Insert(grid, player, shown, true) < shown.getCount()) {
+                        return answer(Reason.INVENTORY_FULL, null);
+                    }
+                    ItemStack made = result.getItem().copy();
+                    result.onTake(player, made);
+                    long took = TerminalCraftServer.rs1Insert(grid, player, made, false);
+                    made.shrink((int) Math.max(0, Math.min(made.getCount(), took)));
+                    if (!made.isEmpty()) insert(made, false);
+                    if (!made.isEmpty()) dropStack(player, made.copy());
+                    crafted++;
+                }
+                return answer(Reason.DONE, null);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                TerminalCraftServer.warnOnce(server, "Refined Storage", "the craft path threw", e);
+                return answer(crafted == 0 ? Reason.UNSUPPORTED_MENU : Reason.ERROR, null);
+            }
+        }
+
+        private ChainAnswer runRs2(MinecraftServer server, CraftingRecipe recipe, Level level) {
+            try {
+                if (!recipe.canCraftInDimensions(STATION_SIDE, STATION_SIDE)) return answer(Reason.BAD_RECIPE, null);
+                Ingredient[] target = layout(recipe, STATION_SIDE, STATION_SIDE);
+                if (target == null || countFilled(target) == 0) return answer(Reason.BAD_RECIPE, null);
+                List<Slot> gridSlots = TerminalCraftServer.rs2GridSlots(menu);
+                Slot result = TerminalCraftServer.rs2Result(menu);
+                if (gridSlots.size() != STATION_SIDE * STATION_SIDE || result == null || !menu.getCarried().isEmpty()) {
+                    return answer(Reason.UNSUPPORTED_MENU, null);
+                }
+                List<Slot> main = new ArrayList<>();
+                for (Slot slot : menu.slots) {
+                    if (slot.container instanceof Inventory && slot.getContainerSlot() < MAIN_SLOTS) main.add(slot);
+                }
+                inventory = main;
+                Set<Item> preferred = new HashSet<>();
+                for (ResourceLocation id : step.preferred()) {
+                    BuiltInRegistries.ITEM.getOptional(id).ifPresent(preferred::add);
+                }
+                int times = Math.max(1, Math.min(step.times(), Craft.MAX_TIMES));
+                while (crafted < times) {
+                    ItemStack shown = showing(recipe, gridSlots, level);
+                    if (!agrees(shown, result.getItem())) {
+                        TerminalCraftServer.rs2Clear(menu);
+                        TerminalCraftServer.rs2Transfer(menu, target, preferred);
+                        shown = showing(recipe, gridSlots, level);
+                        if (!agrees(shown, result.getItem())) return notShown(target, gridSlots);
+                    }
+                    ItemStack made = result.getItem().copy();
+                    result.onTake(player, made);
+                    long took = TerminalCraftServer.rs2InsertCarried(menu, made);
+                    made.shrink((int) Math.max(0, Math.min(made.getCount(), took)));
+                    if (!made.isEmpty()) insert(made, false);
+                    if (!made.isEmpty()) dropStack(player, made.copy());
+                    crafted++;
+                }
+                return answer(Reason.DONE, null);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                TerminalCraftServer.warnOnce(server, "Refined Storage 2", "the craft path threw", e);
+                return answer(crafted == 0 ? Reason.UNSUPPORTED_MENU : Reason.ERROR, null);
+            }
+        }
+
+        private ChainAnswer runIntegratedTerminal(MinecraftServer server, CraftingRecipe recipe, Level level) {
+            try {
+                if (!recipe.canCraftInDimensions(STATION_SIDE, STATION_SIDE)) return answer(Reason.BAD_RECIPE, null);
+                Ingredient[] target = layout(recipe, STATION_SIDE, STATION_SIDE);
+                if (target == null || countFilled(target) == 0) return answer(Reason.BAD_RECIPE, null);
+                Object storage = TerminalCraftServer.itStorage(menu);
+                Slot result = TerminalCraftServer.itResult(menu);
+                List<Slot> gridSlots = TerminalCraftServer.itGridSlots(menu);
+                if (storage == null || result == null || gridSlots.size() != STATION_SIDE * STATION_SIDE
+                    || !menu.getCarried().isEmpty()) {
+                    return answer(Reason.UNSUPPORTED_MENU, null);
+                }
+                List<Slot> main = new ArrayList<>();
+                for (Slot slot : menu.slots) {
+                    if (slot.container instanceof Inventory && slot.getContainerSlot() < MAIN_SLOTS) main.add(slot);
+                }
+                inventory = main;
+                Set<Item> preferred = new HashSet<>();
+                for (ResourceLocation id : step.preferred()) {
+                    BuiltInRegistries.ITEM.getOptional(id).ifPresent(preferred::add);
+                }
+                int times = Math.max(1, Math.min(step.times(), Craft.MAX_TIMES));
+                while (crafted < times) {
+                    ItemStack shown = showing(recipe, gridSlots, level);
+                    if (!agrees(shown, result.getItem())) {
+                        for (Slot slot : gridSlots) {
+                            if (!slot.hasItem()) continue;
+                            ItemStack left = slot.getItem().copy();
+                            long took = TerminalCraftServer.itInsert(storage, left, false);
+                            left.shrink((int) Math.max(0, Math.min(left.getCount(), took)));
+                            if (!left.isEmpty()) insert(left, false);
+                            slot.set(left);
+                        }
+                        for (int i = 0; i < gridSlots.size() && i < target.length; i++) {
+                            Ingredient ing = target[i];
+                            if (ing == null || ing.isEmpty()) continue;
+                            ItemStack one = TerminalCraftServer.itExtractMatching(storage, ing, preferred);
+                            if (one.isEmpty()) {
+                                Slot from = pick(inventory, ing, preferred, null);
+                                if (from != null) one = from.remove(1);
+                            }
+                            if (one.isEmpty()) {
+                                for (Slot slot : gridSlots) {
+                                    if (!slot.hasItem()) continue;
+                                    ItemStack left = slot.getItem().copy();
+                                    long took = TerminalCraftServer.itInsert(storage, left, false);
+                                    left.shrink((int) Math.max(0, Math.min(left.getCount(), took)));
+                                    if (!left.isEmpty()) insert(left, false);
+                                    slot.set(left);
+                                }
+                                return answer(Reason.MISSING_INGREDIENT, missingId(ing));
+                            }
+                            gridSlots.get(i).set(one);
+                        }
+                        shown = showing(recipe, gridSlots, level);
+                        if (!agrees(shown, result.getItem())) {
+                            for (Slot slot : gridSlots) {
+                                if (!slot.hasItem()) continue;
+                                ItemStack left = slot.getItem().copy();
+                                long took = TerminalCraftServer.itInsert(storage, left, false);
+                                left.shrink((int) Math.max(0, Math.min(left.getCount(), took)));
+                                if (!left.isEmpty()) insert(left, false);
+                                slot.set(left);
+                            }
+                            return notShown(target, gridSlots);
+                        }
+                    }
+                    if (!roomFor(shown) && freeFor(shown) + TerminalCraftServer.itInsert(storage, shown, true) < shown.getCount()) {
+                        return answer(Reason.INVENTORY_FULL, null);
+                    }
+                    ItemStack made = result.getItem().copy();
+                    result.onTake(player, made);
+                    long took = TerminalCraftServer.itInsert(storage, made, false);
+                    made.shrink((int) Math.max(0, Math.min(made.getCount(), took)));
+                    if (!made.isEmpty()) insert(made, false);
+                    if (!made.isEmpty()) dropStack(player, made.copy());
+                    crafted++;
+                }
+                return answer(Reason.DONE, null);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                TerminalCraftServer.warnOnce(server, "Integrated Terminals", "the craft path threw", e);
+                return answer(crafted == 0 ? Reason.UNSUPPORTED_MENU : Reason.ERROR, null);
             }
         }
 

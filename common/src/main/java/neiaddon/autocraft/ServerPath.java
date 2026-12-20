@@ -195,7 +195,7 @@ public final class ServerPath {
                 }
                 phase = Phase.NEXT;
             }
-            case INVENTORY_FULL -> fail(Lang.get(ae2 ? "neiaddon.autocraft.why.no_room_result_ae2" : "neiaddon.autocraft.why.no_room_result",
+            case INVENTORY_FULL -> fail(Lang.get(ae2 || cursorCraft ? "neiaddon.autocraft.why.no_room_result_ae2" : "neiaddon.autocraft.why.no_room_result",
                 recipeName(current)));
             default -> {
                 NeiAddon.LOGGER.info(

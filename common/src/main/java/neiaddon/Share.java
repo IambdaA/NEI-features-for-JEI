@@ -98,7 +98,12 @@ public final class Share {
         return Commands.literal(COMMAND)
             .executes(context -> {
                 // no id: import the newest link the client kept (a way in when clicking the chat link does not work)
-                Platform.get().sendToPlayer(context.getSource().getPlayerOrException(), new ImportRequest(""));
+                ServerPlayer player = context.getSource().getPlayerOrException();
+                try {
+                    Platform.get().sendToPlayer(player, new ImportRequest(""));
+                } catch (RuntimeException e) {
+                    NeiAddon.LOGGER.debug("Could not send bookmark import request to {}", player.getName().getString(), e);
+                }
                 return 1;
             })
             .then(
@@ -108,7 +113,11 @@ public final class Share {
                             .getPlayerOrException();
                         String id = StringArgumentType.getString(context, "id");
                         NeiAddon.LOGGER.info("Chat link command from {}: {}", player.getName().getString(), id);
-                        Platform.get().sendToPlayer(player, new ImportRequest(id));
+                        try {
+                            Platform.get().sendToPlayer(player, new ImportRequest(id));
+                        } catch (RuntimeException e) {
+                            NeiAddon.LOGGER.debug("Could not send bookmark import request to {}", player.getName().getString(), e);
+                        }
                         return 1;
                     }));
     }
@@ -195,12 +204,19 @@ public final class Share {
             .append(Component.empty().append(Lang.sent("neiaddon.share.click_to_add")).withStyle(ChatFormatting.GOLD))
             .append(clickable);
 
+        synchronized (LAST_SHARE) {
+            LAST_SHARE.put(sender.getUUID(), now);
+        }
         MinecraftServer server = sender.level()
             .getServer();
         SharedPayload cache = new SharedPayload(id, payload);
         for (ServerPlayer player : server.getPlayerList()
             .getPlayers()) {
-            Platform.get().sendToPlayer(player, cache);
+            try {
+                Platform.get().sendToPlayer(player, cache);
+            } catch (RuntimeException e) {
+                NeiAddon.LOGGER.debug("Could not send shared bookmark payload to {}", player.getName().getString(), e);
+            }
             player.sendSystemMessage(message);
         }
     }

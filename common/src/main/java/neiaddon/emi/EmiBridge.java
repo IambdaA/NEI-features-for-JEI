@@ -88,6 +88,17 @@ public final class EmiBridge implements EmiCompat.Hooks {
     private static Field emiOnServer;
     private static boolean giveFailed;
 
+    private static void ensureGivePacket() throws ReflectiveOperationException {
+        if (createItemPacket == null) {
+            createItemPacket = Class.forName("dev.emi.emi.network.CreateItemC2SPacket")
+                .getConstructor(int.class, ItemStack.class);
+            emiSendToServer = Class.forName("dev.emi.emi.network.EmiNetwork")
+                .getMethod("sendToServer", Class.forName("dev.emi.emi.network.EmiPacket"));
+            emiOnServer = Class.forName("dev.emi.emi.platform.EmiClient")
+                .getField("onServer");
+        }
+    }
+
     /**
      * Gives through EMI's own packet: mode 0 adds the stack to the inventory, mode 1 puts one stack on the cursor
      * ({@code toCursor}, EMI's CreateItemC2SPacket.apply). Its server takes it for operators and creative
@@ -100,14 +111,7 @@ public final class EmiBridge implements EmiCompat.Hooks {
     public boolean giveEmi(ItemStack stack, long count, boolean toCursor) {
         if (stack.isEmpty() || count <= 0 || giveFailed) return false;
         try {
-            if (createItemPacket == null) {
-                createItemPacket = Class.forName("dev.emi.emi.network.CreateItemC2SPacket")
-                    .getConstructor(int.class, ItemStack.class);
-                emiSendToServer = Class.forName("dev.emi.emi.network.EmiNetwork")
-                    .getMethod("sendToServer", Class.forName("dev.emi.emi.network.EmiPacket"));
-                emiOnServer = Class.forName("dev.emi.emi.platform.EmiClient")
-                    .getField("onServer");
-            }
+            ensureGivePacket();
             if (!emiOnServer.getBoolean(null)) return false;
             int max = Math.max(1, Math.min(64, stack.getMaxStackSize()));
             int mode = toCursor ? 1 : 0;
@@ -123,6 +127,21 @@ public final class EmiBridge implements EmiCompat.Hooks {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             giveFailed = true;
             NeiAddon.LOGGER.warn("Could not use EMI's own give packet; gives under EMI keep JEI's way", e);
+            return false;
+        }
+    }
+
+    @Override
+    public boolean setCursorEmi(ItemStack stack) {
+        if (giveFailed) return false;
+        try {
+            ensureGivePacket();
+            if (!emiOnServer.getBoolean(null)) return false;
+            emiSendToServer.invoke(null, createItemPacket.newInstance(1, stack.isEmpty() ? ItemStack.EMPTY : stack.copy()));
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            giveFailed = true;
+            NeiAddon.LOGGER.warn("Could not use EMI's own give packet for the cursor; cursor actions keep JEI's way", e);
             return false;
         }
     }

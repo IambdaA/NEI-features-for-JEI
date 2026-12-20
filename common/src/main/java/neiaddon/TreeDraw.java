@@ -73,35 +73,39 @@ final class TreeDraw {
         int countH = tileH / middleH;
         int remH = tileH - countH * middleH;
 
-        for (int tw = 0; tw <= countW; tw++) {
-            int w = tw == countW ? remW : middleW;
-            int px = x + sliceLeft + tw * middleW;
+        Pose.batched(g, () -> {
+            for (int tw = 0; tw <= countW; tw++) {
+                int w = tw == countW ? remW : middleW;
+                int px = x + sliceLeft + tw * middleW;
+                for (int th = 0; th <= countH; th++) {
+                    int h = th == countH ? remH : middleH;
+                    part(g, s.u() + sliceLeft, s.v() + sliceTop, w, h, px, y + sliceTop + th * middleH);
+                }
+                if (sliceTop > 0) part(g, s.u() + sliceLeft, s.v(), w, sliceTop, px, y);
+                if (sliceBottom > 0) part(g, s.u() + sliceLeft, s.v() + sliceTop + middleH, w, sliceBottom, px, y + sliceTop + tileH);
+            }
             for (int th = 0; th <= countH; th++) {
                 int h = th == countH ? remH : middleH;
-                part(g, s.u() + sliceLeft, s.v() + sliceTop, w, h, px, y + sliceTop + th * middleH);
+                int py = y + sliceTop + th * middleH;
+                if (sliceLeft > 0) part(g, s.u(), s.v() + sliceTop, sliceLeft, h, x, py);
+                if (sliceRight > 0) part(g, s.u() + sliceLeft + middleW, s.v() + sliceTop, sliceRight, h, x + sliceLeft + tileW, py);
             }
-            if (sliceTop > 0) part(g, s.u() + sliceLeft, s.v(), w, sliceTop, px, y);
-            if (sliceBottom > 0) part(g, s.u() + sliceLeft, s.v() + sliceTop + middleH, w, sliceBottom, px, y + sliceTop + tileH);
-        }
-        for (int th = 0; th <= countH; th++) {
-            int h = th == countH ? remH : middleH;
-            int py = y + sliceTop + th * middleH;
-            if (sliceLeft > 0) part(g, s.u(), s.v() + sliceTop, sliceLeft, h, x, py);
-            if (sliceRight > 0) part(g, s.u() + sliceLeft + middleW, s.v() + sliceTop, sliceRight, h, x + sliceLeft + tileW, py);
-        }
-        if (sliceLeft > 0 && sliceTop > 0) part(g, s.u(), s.v(), sliceLeft, sliceTop, x, y);
-        if (sliceRight > 0 && sliceTop > 0) part(g, s.u() + s.w() - sliceRight, s.v(), sliceRight, sliceTop, x + sliceLeft + tileW, y);
-        if (sliceLeft > 0 && sliceBottom > 0) part(g, s.u(), s.v() + s.h() - sliceBottom, sliceLeft, sliceBottom, x, y + sliceTop + tileH);
-        if (sliceRight > 0 && sliceBottom > 0) {
-            part(g, s.u() + s.w() - sliceRight, s.v() + s.h() - sliceBottom, sliceRight, sliceBottom, x + sliceLeft + tileW, y + sliceTop + tileH);
-        }
+            if (sliceLeft > 0 && sliceTop > 0) part(g, s.u(), s.v(), sliceLeft, sliceTop, x, y);
+            if (sliceRight > 0 && sliceTop > 0) part(g, s.u() + s.w() - sliceRight, s.v(), sliceRight, sliceTop, x + sliceLeft + tileW, y);
+            if (sliceLeft > 0 && sliceBottom > 0) part(g, s.u(), s.v() + s.h() - sliceBottom, sliceLeft, sliceBottom, x, y + sliceTop + tileH);
+            if (sliceRight > 0 && sliceBottom > 0) {
+                part(g, s.u() + s.w() - sliceRight, s.v() + s.h() - sliceBottom, sliceRight, sliceBottom, x + sliceLeft + tileW, y + sliceTop + tileH);
+            }
+        });
     }
 
     /** A sprite tiled sideways over {@code width} pixels (the stats scrollbar's track and thumb). */
     static void tiledWide(GuiGraphics g, Sprite s, int x, int y, int width) {
-        for (int done = 0; done < width; done += s.w()) {
-            part(g, s.u(), s.v(), Math.min(s.w(), width - done), s.h(), x + done, y);
-        }
+        Pose.batched(g, () -> {
+            for (int done = 0; done < width; done += s.w()) {
+                part(g, s.u(), s.v(), Math.min(s.w(), width - done), s.h(), x + done, y);
+            }
+        });
     }
 
     // ---------------------------------------------------------------- text

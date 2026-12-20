@@ -56,7 +56,7 @@ public final class CraftSlots {
 
     /** A result slot (the game's or one that looks like it); not one of the player's inventory slots. */
     public static boolean isResult(Slot slot) {
-        if (slot instanceof ResultSlot || Ae2Crafting.isOutput(slot)) return true;
+        if (slot instanceof ResultSlot || Ae2Crafting.isOutput(slot) || Rs1Crafting.isOutput(slot) || Rs2Crafting.isOutput(slot)) return true;
         if (slot.container instanceof Inventory) return false;
         return slot.container instanceof ResultContainer || slot.getClass()
             .getName()
@@ -65,6 +65,12 @@ public final class CraftSlots {
 
     /** The crafting result slot of the menu, or null when it is not a crafting screen. */
     public static Slot result(AbstractContainerMenu menu) {
+        // Integrated Terminals keeps its crafting result slot inactive on non-crafting tabs
+        if (IntegratedTerminals.isTerminal(menu) && !IntegratedTerminals.isCraftingTab(menu)) return null;
+        Slot rs1 = Rs1Crafting.output(menu);
+        if (rs1 != null) return rs1;
+        Slot rs2 = Rs2Crafting.output(menu);
+        if (rs2 != null) return rs2;
         for (Slot slot : menu.slots) {
             if (slot instanceof ResultSlot) return slot;
         }
@@ -185,6 +191,8 @@ public final class CraftSlots {
     /** The menu's crafting grid, or none when it cannot be found (autocrafting then crafts one set at a time). */
     public static List<Slot> grid(AbstractContainerMenu menu) {
         if (Ae2Crafting.isTerminal(menu)) return Ae2Crafting.grid(menu);
+        if (Rs1Crafting.isTerminal(menu)) return Rs1Crafting.grid(menu);
+        if (Rs2Crafting.isTerminal(menu)) return Rs2Crafting.grid(menu);
         List<Slot> grid = new ArrayList<>();
         for (Slot slot : menu.slots) {
             if (slot.container instanceof CraftingContainer) grid.add(slot);

@@ -33,6 +33,9 @@ public final class EmiCompat {
         /** EMI's own give packet for {@code count} of the stack (#36), onto the cursor when toCursor; false when the server has no EMI on it. */
         boolean giveEmi(ItemStack stack, long count, boolean toCursor);
 
+        /** Sets the cursor stack through EMI's own packet (CreateItemC2SPacket mode 1; empty deletes it). False when unavailable. */
+        boolean setCursorEmi(ItemStack stack);
+
         /** The item of EMI's item list (an index or favorites sidebar stack) under the point, empty when none or not an item. */
         ItemStack sidebarStackAt(int x, int y);
 
@@ -558,6 +561,22 @@ public final class EmiCompat {
         } catch (RuntimeException | LinkageError e) {
             giveEmiFailed = true;
             NeiAddon.LOGGER.warn("Could not give through EMI; the give keeps JEI's way", e);
+            return false;
+        }
+    }
+
+    /**
+     * Sets the cursor stack through EMI's own packet (mode 1): non-empty replaces the cursor, empty deletes it.
+     * False without EMI, when the server has no EMI on it, and for good after one failure (one warning is logged).
+     */
+    public static boolean setCursorEmi(ItemStack stack) {
+        Hooks h = hooks;
+        if (h == null || giveEmiFailed) return false;
+        try {
+            return h.setCursorEmi(stack == null ? ItemStack.EMPTY : stack);
+        } catch (RuntimeException | LinkageError e) {
+            giveEmiFailed = true;
+            NeiAddon.LOGGER.warn("Could not update the cursor through EMI; cursor actions keep JEI's way", e);
             return false;
         }
     }
