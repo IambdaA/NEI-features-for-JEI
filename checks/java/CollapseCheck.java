@@ -85,6 +85,26 @@ public class CollapseCheck {
             shift.toString(),
             "{coal@T:INGREDIENT=2, log@P:INGREDIENT=1, plank@P:RESULT=2, plank@S:INGREDIENT=0, stick@S:RESULT=2, stick@T:INGREDIENT=0, torch@T:RESULT=8}");
 
+        // #60: 2-recipe chain verifying all 4 Shift-color states:
+        // base ingredient (INGREDIENT > 0), final output (RESULT > 0),
+        // byproduct/remainder (REMAINDER > 0), fully consumed intermediate (REMAINDER == 0).
+        List<ChainItem> fourState = new ArrayList<>();
+        fourState.add(item("out", "Top", Type.RESULT, 1, 1));
+        fourState.add(item("mid", "Top", Type.INGREDIENT, 2, 1));
+        fourState.add(item("mid", "Bot", Type.RESULT, 2, 1));
+        fourState.add(item("byprod", "Bot", Type.RESULT, 1, 1));
+        fourState.add(item("base", "Bot", Type.INGREDIENT, 3, 1));
+        ChainDetails fs = ChainDetails.of(fourState);
+        TreeMap<String, String> fsOut = new TreeMap<>();
+        for (ChainItem it : fourState) {
+            ChainDetails.Calc c = fs.calculated.get(it.payload);
+            if (c != null) fsOut.put(it.item + "@" + it.recipeId + ":" + it.type, c.type + ":" + c.shiftAmount);
+        }
+        check(
+            "4-state Shift colors (base/output/byproduct/consumed)",
+            fsOut.toString(),
+            "{base@Bot:INGREDIENT=INGREDIENT:3, byprod@Bot:RESULT=REMAINDER:1, mid@Bot:RESULT=REMAINDER:0, mid@Top:INGREDIENT=INGREDIENT:0, out@Top:RESULT=RESULT:1}");
+
         System.out.println(failures == 0 ? "ALL OK" : failures + " FAILED");
         System.exit(failures == 0 ? 0 : 1);
     }

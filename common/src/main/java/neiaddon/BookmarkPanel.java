@@ -19,6 +19,7 @@ import mezz.jei.api.gui.IRecipeLayoutDrawable;
 import mezz.jei.api.gui.drawable.IDrawable;
 import neiaddon.chain.ChainItem;
 import neiaddon.chain.ChainMath;
+import neiaddon.chain.TooltipLayout;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -234,7 +235,7 @@ public final class BookmarkPanel {
                 // a narrow column pushes the bar right, to where the buttons end, as long as it stays clear of the container
                 footMinPrev = row[1] + 4;
                 footLimit = x1;
-                if (nsNextX() + BTN <= x1 && !widgetInRow(screen, rowFoot)) {
+                if (nsNextX() + BTN <= x1 && !widgetInRow(found, rowFoot)) {
                     footY = rowFoot;
                     footInRow = true;
                     rows = (y1 - y0 - PAD - BAR - barH) / SLOT;
@@ -252,10 +253,10 @@ public final class BookmarkPanel {
      * Does another mod's widget (ATM9's "Dark Mode" button, for one) sit where the page bar would go in the button row? Then
      * the bar stays under the grid instead of being drawn over that widget.
      */
-    private static boolean widgetInRow(Screen screen, int rowFoot) {
+    private static boolean widgetInRow(List<Rect2i> widgets, int rowFoot) {
         int x0 = nsPrevX();
         int x1 = pullX() + BTN;
-        for (net.minecraft.client.renderer.Rect2i w : ScreenAreas.widgets(screen)) {
+        for (Rect2i w : widgets) {
             if (w.getX() < x1 && x0 < w.getX() + w.getWidth() && w.getY() < rowFoot + BTN && rowFoot < w.getY() + w.getHeight()) return true;
         }
         return false;
@@ -886,48 +887,51 @@ public final class BookmarkPanel {
         Map<Integer, Integer> eff = preview();
         int first = firstRow();
         int last = Math.min(totalRows, first + rows);
-        if (dragMode == 0 && reorder == null && moveGroup < 0) {
-            int sr = stripRowAt(mx, my);
-            if (sr >= 0) {
-                int y = gridTop + (sr - first) * SLOT;
+        int hoverStripRow = (dragMode == 0 && reorder == null && moveGroup < 0) ? stripRowAt(mx, my) : -1;
+        if (hoverStripRow >= 0) {
+            int gid = rowGroup.getOrDefault(hoverStripRow, Bookmarks.NO_GROUP);
+            groupTip = groupTip(page, gid, false);
+        }
+        final int fHoverStripRow = hoverStripRow;
+        Pose.batched(g, () -> {
+            if (fHoverStripRow >= 0) {
+                int y = gridTop + (fHoverStripRow - first) * SLOT;
                 g.fill(px, y, px + STRIP, y + SLOT, HIGHLIGHT);
-                int gid = rowGroup.getOrDefault(sr, Bookmarks.NO_GROUP);
-                groupTip = groupTip(page, gid, false);
-            }
-        } else if (dragMode != 0 && dragMoved) {
-            int lo = Math.min(dragStartRow, dragEndRow);
-            int hi = Math.max(dragStartRow, dragEndRow);
-            for (int r = Math.max(lo, first); r <= Math.min(hi, last - 1); r++) {
-                g.fill(px, gridTop + (r - first) * SLOT, px + STRIP, gridTop + (r - first + 1) * SLOT, DRAG_COLOR);
-            }
-        }
-        if (moveGroup > 0) {
-            for (int rr = first; rr < last; rr++) {
-                if (rowGroup.getOrDefault(rr, Bookmarks.NO_GROUP) == moveGroup) {
-                    g.fill(px, gridTop + (rr - first) * SLOT, px + STRIP, gridTop + (rr - first + 1) * SLOT, DRAG_COLOR);
+            } else if (dragMode != 0 && dragMoved) {
+                int lo = Math.min(dragStartRow, dragEndRow);
+                int hi = Math.max(dragStartRow, dragEndRow);
+                for (int r = Math.max(lo, first); r <= Math.min(hi, last - 1); r++) {
+                    g.fill(px, gridTop + (r - first) * SLOT, px + STRIP, gridTop + (r - first + 1) * SLOT, DRAG_COLOR);
                 }
             }
-        }
-        int r = 0;
-        while (r < totalRows) {
-            int gid = eff.getOrDefault(r, Bookmarks.NO_GROUP);
-            int end = r;
-            while (end + 1 < totalRows && eff.getOrDefault(end + 1, Bookmarks.NO_GROUP) == gid) end++;
-            int cs = Math.max(r, first);
-            int ce = Math.min(end, last - 1);
-            if (cs <= ce) {
-                int top = gridTop + (cs - first) * SLOT;
-                int height = (ce - cs + 1) * SLOT;
-                if (gid > 0) {
-                    int color = isChain(page, gid) ? GROUP_CHAIN : GROUP_NONE;
-                    drawBracket(g, top, height, r >= first, end < last, color);
-                    groupAreas.add(new GroupArea(gid, new Rect2i(px, top, pw, height)));
-                } else {
-                    g.fill(px + 3, top + 2, px + 4, top + height - 2, SHADOW);
+            if (moveGroup > 0) {
+                for (int rr = first; rr < last; rr++) {
+                    if (rowGroup.getOrDefault(rr, Bookmarks.NO_GROUP) == moveGroup) {
+                        g.fill(px, gridTop + (rr - first) * SLOT, px + STRIP, gridTop + (rr - first + 1) * SLOT, DRAG_COLOR);
+                    }
                 }
             }
-            r = end + 1;
-        }
+            int r = 0;
+            while (r < totalRows) {
+                int gid = eff.getOrDefault(r, Bookmarks.NO_GROUP);
+                int end = r;
+                while (end + 1 < totalRows && eff.getOrDefault(end + 1, Bookmarks.NO_GROUP) == gid) end++;
+                int cs = Math.max(r, first);
+                int ce = Math.min(end, last - 1);
+                if (cs <= ce) {
+                    int top = gridTop + (cs - first) * SLOT;
+                    int height = (ce - cs + 1) * SLOT;
+                    if (gid > 0) {
+                        int color = isChain(page, gid) ? GROUP_CHAIN : GROUP_NONE;
+                        drawBracket(g, top, height, r >= first, end < last, color);
+                        groupAreas.add(new GroupArea(gid, new Rect2i(px, top, pw, height)));
+                    } else {
+                        g.fill(px + 3, top + 2, px + 4, top + height - 2, SHADOW);
+                    }
+                }
+                r = end + 1;
+            }
+        });
 
         // slots
         Cell hover = reorder == null ? cellAt(mx, my) : null;
@@ -1022,18 +1026,20 @@ public final class BookmarkPanel {
 
     /** NEI's slot borders: a box around the slots of a collapsed group or a collapsed recipe. */
     private static void drawBorders(GuiGraphicsExtractor g, Bookmarks.Page page, int first, int last) {
-        for (Cell c : cells) {
-            if (c.row() < first || c.row() >= last) continue;
-            String id = borderIds.get(c.slot());
-            if (id == null) continue;
-            int color = !isChain(page, c.groupId()) ? 0xFF666666 : isCollapsed(page, c.groupId()) ? GROUP_CHAIN : RECIPE_BORDER;
-            int x = cellX(c);
-            int y = cellY(c);
-            if (c.col() == 0 || !id.equals(borderIds.get(c.slot() - 1))) g.fill(x, y, x + 1, y + SLOT, color);
-            if (c.col() + 1 == cols || !id.equals(borderIds.get(c.slot() + 1))) g.fill(x + SLOT - 1, y, x + SLOT, y + SLOT, color);
-            if (c.row() == first || !id.equals(borderIds.get(c.slot() - cols))) g.fill(x, y, x + SLOT, y + 1, color);
-            if (c.row() == last - 1 || !id.equals(borderIds.get(c.slot() + cols))) g.fill(x, y + SLOT - 1, x + SLOT, y + SLOT, color);
-        }
+        Pose.batched(g, () -> {
+            for (Cell c : cells) {
+                if (c.row() < first || c.row() >= last) continue;
+                String id = borderIds.get(c.slot());
+                if (id == null) continue;
+                int color = !isChain(page, c.groupId()) ? 0xFF666666 : isCollapsed(page, c.groupId()) ? GROUP_CHAIN : RECIPE_BORDER;
+                int x = cellX(c);
+                int y = cellY(c);
+                if (c.col() == 0 || !id.equals(borderIds.get(c.slot() - 1))) g.fill(x, y, x + 1, y + SLOT, color);
+                if (c.col() + 1 == cols || !id.equals(borderIds.get(c.slot() + 1))) g.fill(x + SLOT - 1, y, x + SLOT, y + SLOT, color);
+                if (c.row() == first || !id.equals(borderIds.get(c.slot() - cols))) g.fill(x, y, x + SLOT, y + 1, color);
+                if (c.row() == last - 1 || !id.equals(borderIds.get(c.slot() + cols))) g.fill(x, y + SLOT - 1, x + SLOT, y + SLOT, color);
+            }
+        });
     }
 
     private static void drawBracket(GuiGraphicsExtractor g, int top, int height, boolean startsHere, boolean endsHere,
@@ -1222,11 +1228,16 @@ public final class BookmarkPanel {
      * {@code active} is the highlighted item (-1 for none).
      */
     /** {@code durability}: indices of tools, whose amount is durability (drawn blue) instead of a count. */
-    private record Section(String label, List<ItemStack> stacks, List<Long> amounts, int maxRows, int active, int missing,
-        java.util.Set<Integer> durability) {
+    private record Section(String label, String labelColor, List<ItemStack> stacks, List<Long> amounts,
+        int maxRows, int maxNamedRows, int active, int missing, java.util.Set<Integer> durability) {
+
+        Section(String label, List<ItemStack> stacks, List<Long> amounts, int maxRows, int active, int missing,
+            java.util.Set<Integer> durability) {
+            this(label, "§7", stacks, amounts, maxRows, 0, active, missing, durability);
+        }
 
         Section(String label, List<ItemStack> stacks, List<Long> amounts, int maxRows, int active, int missing) {
-            this(label, stacks, amounts, maxRows, active, missing, java.util.Set.of());
+            this(label, "§7", stacks, amounts, maxRows, 0, active, missing, java.util.Set.of());
         }
     }
 
@@ -1260,7 +1271,7 @@ public final class BookmarkPanel {
         }
         tip.addAll(HotkeyTips.hotkeyLines(k));
         List<Section> sections = isChain(page, gid) ? chainSections(page, gid) : List.of();
-        if (!sections.isEmpty()) tip.add("§b" + Lang.get("neiaddon.bookmarks.crafting_chain"));
+        if (!sections.isEmpty() && !AddonConfig.BM_TIP_VERTICAL.get()) tip.add("§b" + Lang.get("neiaddon.bookmarks.crafting_chain"));
         return new GroupTip(tip, sections);
     }
 
@@ -1291,8 +1302,16 @@ public final class BookmarkPanel {
         }
         toolsByDurability(math, inputs, inputs, null);
         List<Section> out = new ArrayList<>();
-        addSection(out, Lang.get("neiaddon.tree.items.results"), outputs);
-        addSection(out, Lang.get("neiaddon.tree.items.ingredients"), inputs);
+        if (AddonConfig.BM_TIP_VERTICAL.get()) {
+            int maxRows = verticalMaxRows();
+            if (!outputs.isEmpty()) out.add(sectionOf(Lang.get("neiaddon.bookmarks.crafting_chain"), "§b", byAmount(outputs),
+                tipRows(), outputs.size() == 1 ? 1 : 0, 0));
+            if (!inputs.isEmpty()) out.add(sectionOf(Lang.get("neiaddon.tree.items.ingredients"), "§e", byAmount(inputs),
+                maxRows, 0, 0));
+        } else {
+            addSection(out, Lang.get("neiaddon.tree.items.results"), outputs);
+            addSection(out, Lang.get("neiaddon.tree.items.ingredients"), inputs);
+        }
         return out;
     }
 
@@ -1312,6 +1331,8 @@ public final class BookmarkPanel {
                 have.merge(RecipeData.idOf(slot.getItem()), (long) slot.getItem().getCount(), Long::sum);
             }
         }
+        Map<String, Long> network = StorageCounts.networkItems(McCompat.screen());
+        if (network != null) network.forEach((id, n) -> have.merge(id, n, Long::sum));
         return have;
     }
 
@@ -1337,6 +1358,11 @@ public final class BookmarkPanel {
     }
 
     private static Section sectionOf(String label, List<Map.Entry<String, Object[]>> entries, int missing) {
+        return sectionOf(label, "§7", entries, tipRows(), 0, missing);
+    }
+
+    private static Section sectionOf(String label, String labelColor, List<Map.Entry<String, Object[]>> entries,
+        int maxRows, int maxNamedRows, int missing) {
         List<ItemStack> stacks = new ArrayList<>();
         List<Long> amounts = new ArrayList<>();
         java.util.Set<Integer> durability = new java.util.HashSet<>();
@@ -1345,7 +1371,7 @@ public final class BookmarkPanel {
             stacks.add((ItemStack) e.getValue()[0]);
             amounts.add((Long) e.getValue()[1]);
         }
-        return new Section(label, stacks, amounts, tipRows(), -1, missing, durability);
+        return new Section(label, labelColor, stacks, amounts, maxRows, maxNamedRows, -1, missing, durability);
     }
 
     /** Recomputed twice a second, not every frame. */
@@ -1424,18 +1450,37 @@ public final class BookmarkPanel {
         }
 
         // items that are short stay on top of the ingredients, the ones the inventory covers follow
-        List<Map.Entry<String, Object[]>> ingredients = new ArrayList<>(byAmount(inputs));
-        int missing = ingredients.size();
-        for (Map.Entry<String, Object[]> e : byAmount(available)) {
-            if (!inputs.containsKey(e.getKey())) ingredients.add(e);
-        }
         Map<String, Object[]> results = new LinkedHashMap<>(outputs);
         remainder.forEach(results::putIfAbsent);
 
         List<Section> out = new ArrayList<>();
-        if (!results.isEmpty()) out.add(sectionOf(Lang.get("neiaddon.tree.items.results"), byAmount(results), 0));
-        if (!needed.isEmpty()) out.add(sectionOf(Lang.get("neiaddon.bookmarks.required_crafts"), byAmount(needed), 0));
-        if (!ingredients.isEmpty()) out.add(sectionOf(Lang.get("neiaddon.tree.items.ingredients"), ingredients, missing));
+        if (AddonConfig.BM_TIP_VERTICAL.get()) {
+            int maxRows = verticalMaxRows();
+            int namedRows = verticalNamedRows(maxRows);
+            List<Map.Entry<String, Object[]>> resultList = byAmount(results);
+            if (!resultList.isEmpty()) out.add(sectionOf(Lang.get("neiaddon.bookmarks.crafting_chain"), "§b", resultList,
+                tipRows(), resultList.size() == 1 ? 1 : 0, 0));
+            if (!needed.isEmpty()) out.add(sectionOf(Lang.get("neiaddon.bookmarks.required_crafts"), "§9", byAmount(needed),
+                tipRows(), 0, 0));
+            List<Map.Entry<String, Object[]>> missingList = byAmount(inputs);
+            if (!missingList.isEmpty()) out.add(sectionOf(Lang.get("neiaddon.bookmarks.missing_items"), "§c", missingList,
+                maxRows, namedRows, missingList.size()));
+            List<Map.Entry<String, Object[]>> availList = new ArrayList<>();
+            for (Map.Entry<String, Object[]> e : byAmount(available)) {
+                if (!inputs.containsKey(e.getKey())) availList.add(e);
+            }
+            if (!availList.isEmpty()) out.add(sectionOf(Lang.get("neiaddon.tree.items.ingredients"), "§e", availList,
+                maxRows, namedRows, 0));
+        } else {
+            List<Map.Entry<String, Object[]>> ingredients = new ArrayList<>(byAmount(inputs));
+            int missing = ingredients.size();
+            for (Map.Entry<String, Object[]> e : byAmount(available)) {
+                if (!inputs.containsKey(e.getKey())) ingredients.add(e);
+            }
+            if (!results.isEmpty()) out.add(sectionOf(Lang.get("neiaddon.tree.items.results"), byAmount(results), 0));
+            if (!needed.isEmpty()) out.add(sectionOf(Lang.get("neiaddon.bookmarks.required_crafts"), byAmount(needed), 0));
+            if (!ingredients.isEmpty()) out.add(sectionOf(Lang.get("neiaddon.tree.items.ingredients"), ingredients, missing));
+        }
         return out;
     }
 
@@ -1504,33 +1549,53 @@ public final class BookmarkPanel {
         out.add(new Section(label, stacks, amounts, tipRows(), -1, 0, durability));
     }
 
-    private static final int TIP_SLOT = 18;
-    private static final int TIP_COLUMNS = 11;
+    private static final int TIP_SLOT = TooltipLayout.SLOT;
     private static int tipRows() {
         int rows = AddonConfig.BM_TIP_ROWS.get();
         return rows <= 0 ? Integer.MAX_VALUE : rows;
     }
 
-    /** How a section's icons are laid out: NEI's ItemsTooltipLineHandler.layoutWithNames (no named rows) / layoutAsGrid. */
-    private record SectionLayout(int rows, int columns, int count, int shift, int width) {}
+    private static int verticalMaxRows() {
+        int cfg = AddonConfig.BM_TIP_ROWS.get();
+        return cfg <= 0 ? Integer.MAX_VALUE : (cfg == 5 ? 13 : cfg);
+    }
+
+    private static int verticalNamedRows(int maxRows) {
+        return maxRows == Integer.MAX_VALUE ? 12 : Math.min(12, Math.max(1, maxRows - 1));
+    }
+
+    /** How a section's icons (and optional named rows) are laid out: see {@link TooltipLayout}. */
+    private record SectionLayout(TooltipLayout.Result layout, List<String> names) {}
 
     private static SectionLayout layoutOf(Font font, Section sec) {
         int length = sec.stacks().size();
-        int labelWidth = font.width(sec.label()) + 15;
-        int width = Math.max(labelWidth, Math.min(length, TIP_COLUMNS) * TIP_SLOT);
-        int columns = Math.max(1, width / TIP_SLOT);
-        int rows = (length + columns - 1) / columns;
-        int count = length;
-        if (rows > sec.maxRows()) {
-            columns = Math.min(TIP_COLUMNS, length);
-            rows = Math.min(sec.maxRows(), (length + columns - 1) / columns);
-            count = Math.min(length, columns * rows);
-            width = Math.max(columns * TIP_SLOT, labelWidth);
-            if (count < length) count -= (int) Math.ceil((font.width("+" + (length - count)) - 2) / (float) TIP_SLOT);
+        int labelWidth = font.width(sec.label()) + TooltipLayout.LABEL_MARGIN;
+        int[] nameWidths = new int[0];
+        List<String> names = List.of();
+        if (sec.maxNamedRows() > 0 && length > 0) {
+            int n = Math.min(sec.maxNamedRows(), length);
+            nameWidths = new int[n];
+            List<String> list = new ArrayList<>(n);
+            for (int i = 0; i < n; i++) {
+                String name = FluidStacks.name(sec.stacks().get(i)).getString();
+                list.add(name);
+                nameWidths[i] = font.width(name);
+            }
+            names = list;
         }
-        // gridIndexShift: scroll the shown window so the active item stays in view
-        int shift = sec.active() < 0 ? 0 : Math.max(0, Math.min(length - count, sec.active() - count + 2));
-        return new SectionLayout(rows, columns, count, shift, width);
+        TooltipLayout.Result res = TooltipLayout.layout(length, labelWidth, nameWidths,
+            sec.maxRows(), sec.maxNamedRows(), sec.active(), h -> font.width("+" + h));
+        return new SectionLayout(res, names);
+    }
+
+    private static void drawTipSlot(GuiGraphicsExtractor g, Font font, Section sec, int sx, int sy, int index) {
+        if (index == sec.active()) g.fill(sx, sy, sx + TIP_SLOT, sy + TIP_SLOT, 0x66555555);
+        FluidStacks.item(g, sec.stacks().get(index), sx + 1, sy + 1);
+        if (!sec.amounts().isEmpty()) {
+            String amount = format(sec.amounts().get(index));
+            int color = index < sec.missing() ? 0xFFFF5555 : sec.durability().contains(index) ? 0xFF6EB6FF : 0xFFFFFFFF;
+            drawSmall(g, font, amount, sx + 17 - font.width(amount) * 0.5f, sy + 17 - 9 * 0.5f, color);
+        }
     }
 
     /** A group tooltip: its lines are plain strings. */
@@ -1549,8 +1614,8 @@ public final class BookmarkPanel {
         for (Section sec : sections) {
             SectionLayout layout = layoutOf(font, sec);
             layouts.add(layout);
-            width = Math.max(width, layout.width());
-            height += 2 + 9 + 2 + layout.rows() * TIP_SLOT;
+            width = Math.max(width, layout.layout().width());
+            height += 2 + 9 + 2 + layout.layout().rows() * TIP_SLOT;
         }
         int x = mx + 12;
         int y = my - 12;
@@ -1583,22 +1648,23 @@ public final class BookmarkPanel {
         }
         for (int i = 0; i < sections.size(); i++) {
             Section sec = sections.get(i);
-            SectionLayout layout = layouts.get(i);
+            SectionLayout sl = layouts.get(i);
+            TooltipLayout.Result layout = sl.layout();
             ty += 2;
-            g.text(font, Component.literal("§7" + sec.label() + ":").getVisualOrderText(), x, ty, 0xFFFFFFFF);
+            g.text(font, Component.literal(sec.labelColor() + sec.label() + ":").getVisualOrderText(), x, ty, 0xFFFFFFFF);
             ty += 11;
-            for (int n = 0; n < layout.count(); n++) {
-                int index = layout.shift() + n;
-                int sx = x + (n % layout.columns()) * TIP_SLOT;
-                int sy = ty + (n / layout.columns()) * TIP_SLOT;
-                if (index == sec.active()) g.fill(sx, sy, sx + TIP_SLOT, sy + TIP_SLOT, 0x66555555);
-                FluidStacks.item(g, sec.stacks().get(index), sx + 1, sy + 1);
-                if (!sec.amounts().isEmpty()) {
-                    String amount = format(sec.amounts().get(index));
-                    g.text(font, amount, sx + 17 - font.width(amount), sy + 9, index < sec.missing() ? 0xFFFF5555 : sec.durability().contains(index) ? 0xFF6EB6FF : 0xFFFFFFFF, true);
-                }
+            for (int n = 0; n < layout.nameRows(); n++) {
+                int sy = ty + n * TIP_SLOT;
+                drawTipSlot(g, font, sec, x, sy, n);
+                g.text(font, sl.names().get(n), x + TIP_SLOT + TooltipLayout.NAME_MARGIN, sy + 5, 0xFFAAAAAA, true);
             }
-            int hidden = sec.stacks().size() - layout.count();
+            for (int n = 0; n < layout.gridCount(); n++) {
+                int index = layout.nameRows() + layout.shift() + n;
+                int sx = x + (n % layout.columns()) * TIP_SLOT;
+                int sy = ty + (layout.nameRows() + n / layout.columns()) * TIP_SLOT;
+                drawTipSlot(g, font, sec, sx, sy, index);
+            }
+            int hidden = sec.stacks().size() - layout.nameRows() - layout.gridCount();
             if (hidden > 0) {
                 String more = "§7+" + hidden;
                 g.text(font, more, x + layout.width() - font.width(more) - 2, ty + (layout.rows() - 1) * TIP_SLOT + 5, 0xFFFFFFFF, true);

@@ -18,6 +18,10 @@ import neiaddon.platform.ClientPlatform;
 public final class ScreenAreas {
 
     private static String loggedFor = "";
+    private static Screen lastScreen;
+    private static int lastW, lastH;
+    private static long lastTick = Long.MIN_VALUE;
+    private static List<Rect2i> lastWidgets = List.of();
 
     private ScreenAreas() {}
 
@@ -45,15 +49,25 @@ public final class ScreenAreas {
         return false;
     }
 
-    /** Visible widgets of the screen that are not ours or JEI's, as rectangles. Empty when there are none. */
+    /** Visible widgets of the screen that are not ours or JEI's, as rectangles. Cached per client tick. */
     public static List<Rect2i> widgets(Screen screen) {
+        if (screen == null) return List.of();
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        long tick = mc.level != null ? mc.level.getGameTime() : Long.MIN_VALUE;
+        if (tick != Long.MIN_VALUE && screen == lastScreen && screen.width == lastW && screen.height == lastH && tick == lastTick) {
+            return lastWidgets;
+        }
         List<Rect2i> out = new ArrayList<>();
-        if (screen == null) return out;
         try {
             collect(screen.children(), out, 0, screen.width, screen.height);
         } catch (RuntimeException | LinkageError e) {
             // a screen whose widget list cannot be read gives nothing; the JEI areas still apply
         }
+        lastScreen = screen;
+        lastW = screen.width;
+        lastH = screen.height;
+        lastTick = tick;
+        lastWidgets = out;
         return out;
     }
 
@@ -118,6 +132,7 @@ public final class ScreenAreas {
      * panel gives way once around the whole group and not button by button.
      */
     static List<Rect2i> merge(List<Rect2i> areas, int gap) {
+        if (areas.size() <= 1) return areas;
         List<Rect2i> list = new ArrayList<>(areas);
         boolean changed = true;
         while (changed) {

@@ -4,39 +4,67 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.text.NumberFormat;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.material.Fluid;
 import neiaddon.event.EventPriority;
 import neiaddon.event.ItemTooltipEvent;
 import neiaddon.event.SubscribeEvent;
 
 /**
  * How many of an item the storage network holds, while one of its terminals is open: the client knows nothing of a
- * network otherwise. Read from AE2's terminals (every version here), Refined Storage 1.x grids and Refined Storage 2 grids,
- * all by reflection, so a missing or changed mod just gives no counts. Shown as a "In storage" tooltip line and as a small
- * number on the bookmarks.
+ * network otherwise. Read from AE2's terminals (every version here), Refined Storage 1.x grids, Refined Storage 2 grids,
+ * and Integrated Terminals storage terminals, all by reflection, so a missing or changed mod just gives no counts. Shown
+ * as a "In storage" tooltip line, as a small number on the bookmarks, and fed into chain tooltips and autocrafting.
  */
 public final class StorageCounts {
 
     private static final long REFRESH_NANOS = 250_000_000L;
 
     private static Map<String, Long> counts;
+    private static Map<String, Long> exactCounts;
     private static Screen countedScreen;
     private static long countedAt;
-    private static boolean aeFailed, rs1Failed, rs2Failed;
+    private static long refreshNanos = REFRESH_NANOS;
+    private static boolean aeFailed, rs1Failed, rs2Failed, itFailed;
 
     private static Field aeRepo, aeEntries;
-    private static Method aeWhat, aeAmount, aeId, aePerUnit, aeType;
-    private static Method rsView, rsAll, rsIngredient, rsQuantity;
-    private static Method rs2Repository, rs2Amount;
-    private static Constructor<?> rs2Item;
+    private static Method aeWhat, aeAmount, aeId, aePerUnit, aeType, aeToStack;
+    private static Method rsView, rsAll, rsIngredient, rsQuantity, rsFluid;
+    private static Method rs2Repository, rs2CopyBacking, rs2CopyState, rs2Resource, rs2Amount;
+    private static Method rs2ToItemStack, rs2Fluid;
+    private static Method itSelectedChannel, itSelectedTab, itTabsClient;
+    private static Method itGetComponent, itGetCompName, itGetMatcher, itGetRawView;
+    private static final ClassValue<Method> itGetQuantity = new ClassValue<>() {
+        @Override
+        protected Method computeValue(Class<?> type) {
+            for (Method m : type.getMethods()) {
+                if (m.getName().equals("getQuantity") && m.getParameterCount() == 1) return m;
+            }
+            return null;
+        }
+    };
+    private static final ClassValue<Method> fluidGetter = new ClassValue<>() {
+        @Override
+        protected Method computeValue(Class<?> type) {
+            try {
+                return type.getMethod("getFluid");
+            } catch (NoSuchMethodException e) {
+                return null;
+            }
+        }
+    };
 
     private StorageCounts() {}
 
@@ -49,10 +77,28 @@ public final class StorageCounts {
         if (stack.isEmpty() || FluidStacks.isIngredient(stack)) return -1;
         Screen s = McCompat.screen();
         if (s == null) return -1;
-        Long rs2 = rs2Count(s, stack);
-        if (rs2 != null) return rs2;
-        Map<String, Long> m = counts(s);
+        Map<String, Long> m = counts(s, false);
         return m == null ? -1 : m.getOrDefault(key(stack), 0L);
+    }
+
+    /**
+     * Exact item id ({@link RecipeData#idOf}) and fluid id ({@code fluid:<id>}) counts of the open storage terminal's
+     * network, or null when no supported storage terminal is open.
+     */
+    public static Map<String, Long> networkItems(Screen s) {
+        if (s == null) return null;
+        counts(s, false);
+        return exactCounts;
+    }
+
+    /**
+     * Same as {@link #networkItems(Screen)}, bypassing the 250 ms cache so autocrafting sees live counts immediately
+     * after depositing items or clearing a terminal grid.
+     */
+    public static Map<String, Long> networkItemsLive(Screen s) {
+        if (s == null) return null;
+        counts(s, true);
+        return exactCounts;
     }
 
     private static String key(ItemStack stack) {
@@ -68,13 +114,14 @@ public final class StorageCounts {
         return null;
     }
 
-    /** Item and fluid ids -> amounts of the open AE2 terminal or Refined Storage 1 grid, refreshed a few times a second. */
-    private static Map<String, Long> counts(Screen s) {
+    /** Item and fluid ids -> amounts of the open storage terminal, refreshed a few times a second unless {@code fresh}. */
+    private static Map<String, Long> counts(Screen s, boolean fresh) {
         long now = System.nanoTime();
-        if (s == countedScreen && now - countedAt < refreshNanos) return counts;
+        if (!fresh && s == countedScreen && now - countedAt < refreshNanos) return counts;
         countedScreen = s;
         countedAt = now;
         counts = null;
+        exactCounts = null;
         try {
             read(s);
         } finally {
@@ -85,27 +132,34 @@ public final class StorageCounts {
         return counts;
     }
 
-    private static long refreshNanos = REFRESH_NANOS;
-
     private static void read(Screen s) {
         if (!aeFailed) {
             Class<?> terminal = superNamed(s.getClass(), "MEStorageScreen");
-            if (terminal != null) counts = readAe2(s, terminal);
+            if (terminal != null) readAe2(s, terminal);
         }
         if (counts == null && !rs1Failed && s.getClass()
             .getName()
             .startsWith("com.refinedmods.")) {
             Class<?> grid = superNamed(s.getClass(), "GridScreen");
-            if (grid != null) counts = readRs1(s);
+            if (grid != null) readRs1(s);
+        }
+        if (counts == null && !rs2Failed && s instanceof AbstractContainerScreen<?> cs
+            && s.getClass().getName().startsWith("com.refinedmods.refinedstorage.common.")) {
+            readRs2(cs);
+        }
+        if (counts == null && !itFailed && s instanceof AbstractContainerScreen<?> cs
+            && IntegratedTerminals.isTerminal(cs.getMenu())) {
+            readIntegratedTerminals(cs);
         }
     }
 
-    private static Map<String, Long> readAe2(Screen s, Class<?> terminal) {
+    private static void readAe2(Screen s, Class<?> terminal) {
         try {
             if (aeRepo == null) aeRepo = JeiAreas.field(terminal, "repo");
             Object repo = aeRepo.get(s);
             if (aeEntries == null) aeEntries = JeiAreas.field(repo.getClass(), "entries");
             Map<String, Long> out = new HashMap<>();
+            Map<String, Long> exact = new HashMap<>();
             for (Object entry : ((Map<?, ?>) aeEntries.get(repo)).values()) {
                 if (aeWhat == null) {
                     aeWhat = entry.getClass()
@@ -121,6 +175,11 @@ public final class StorageCounts {
                     aeId = key.getMethod("getId");
                     aeType = key.getMethod("getType");
                     aePerUnit = key.getMethod("getAmountPerUnit");
+                    try {
+                        aeToStack = Class.forName("appeng.api.stacks.AEItemKey").getMethod("toStack");
+                    } catch (ReflectiveOperationException ignored) {
+                        aeToStack = null;
+                    }
                 }
                 String id = aeId.invoke(what)
                     .toString();
@@ -129,20 +188,29 @@ public final class StorageCounts {
                     .contains("Fluid")) {
                     // AE2 counts fluids in the platform's units per bucket (1000 or 81000): this addon in millibuckets
                     int perUnit = Math.max(1, (Integer) aePerUnit.invoke(what));
-                    out.merge(FluidStacks.PREFIX + id, amount * 1000 / perUnit, Long::sum);
+                    long mb = amount * 1000 / perUnit;
+                    String fid = FluidStacks.PREFIX + id;
+                    out.merge(fid, mb, Long::sum);
+                    exact.merge(fid, mb, Long::sum);
                 } else {
                     out.merge(id, amount, Long::sum);
+                    if (aeToStack != null && aeToStack.getDeclaringClass().isInstance(what)) {
+                        ItemStack stack = (ItemStack) aeToStack.invoke(what);
+                        if (!stack.isEmpty()) exact.merge(RecipeData.idOf(stack), amount, Long::sum);
+                    } else {
+                        exact.merge(id, amount, Long::sum);
+                    }
                 }
             }
-            return out;
+            counts = out;
+            exactCounts = exact;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             aeFailed = true;
             NeiAddon.LOGGER.warn("Could not read the AE2 terminal's items; no storage counts from AE2", e);
-            return null;
         }
     }
 
-    private static Map<String, Long> readRs1(Screen s) {
+    private static void readRs1(Screen s) {
         try {
             if (rsView == null) rsView = s.getClass()
                 .getMethod("getView");
@@ -150,6 +218,7 @@ public final class StorageCounts {
             if (rsAll == null) rsAll = view.getClass()
                 .getMethod("getAllStacks");
             Map<String, Long> out = new HashMap<>();
+            Map<String, Long> exact = new HashMap<>();
             for (Object stack : (Collection<?>) rsAll.invoke(view)) {
                 if (rsIngredient == null) {
                     rsIngredient = stack.getClass()
@@ -159,52 +228,157 @@ public final class StorageCounts {
                 }
                 Object ingredient = rsIngredient.invoke(stack);
                 long amount = ((Number) rsQuantity.invoke(stack)).longValue();
+                if (amount <= 0) continue;
                 if (ingredient instanceof ItemStack item) {
-                    if (!item.isEmpty()) out.merge(BuiltInRegistries.ITEM.getKey(item.getItem())
-                        .toString(), amount, Long::sum);
+                    if (!item.isEmpty()) {
+                        out.merge(RecipeData.itemId(item.getItem()), amount, Long::sum);
+                        exact.merge(RecipeData.idOf(item), amount, Long::sum);
+                    }
                 } else if (ingredient != null) {
                     // a FluidStack: its fluid's id, the amount already in millibuckets
-                    Object fluid = ingredient.getClass()
-                        .getMethod("getFluid")
-                        .invoke(ingredient);
-                    if (fluid instanceof net.minecraft.world.level.material.Fluid f) {
-                        out.merge(FluidStacks.PREFIX + BuiltInRegistries.FLUID.getKey(f), amount, Long::sum);
+                    if (rsFluid == null) rsFluid = ingredient.getClass().getMethod("getFluid");
+                    Object fluid = rsFluid.invoke(ingredient);
+                    if (fluid instanceof Fluid f) {
+                        String fid = FluidStacks.PREFIX + BuiltInRegistries.FLUID.getKey(f);
+                        out.merge(fid, amount, Long::sum);
+                        exact.merge(fid, amount, Long::sum);
                     }
                 }
             }
-            return out;
+            counts = out;
+            exactCounts = exact;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             rs1Failed = true;
             NeiAddon.LOGGER.warn("Could not read the Refined Storage grid's items; no storage counts from it", e);
-            return null;
         }
     }
 
-    /** Refined Storage 2 asks its own repository; items only. Null when the screen is not one of its grids. */
-    private static Long rs2Count(Screen s, ItemStack stack) {
-        if (rs2Failed || !(s instanceof AbstractContainerScreen<?> screen) || !s.getClass()
-            .getName()
-            .startsWith("com.refinedmods.refinedstorage.common.")) return null;
+    /** Refined Storage 2: reads the grid repository's backing list in one cached pass (items and fluids). */
+    private static void readRs2(AbstractContainerScreen<?> screen) {
         Object menu = screen.getMenu();
         try {
             if (rs2Repository == null) {
-                rs2Repository = menu.getClass()
-                    .getMethod("getRepository");
-                Class<?> repository = Class.forName("com.refinedmods.refinedstorage.api.resource.repository.ResourceRepository");
-                rs2Amount = repository.getMethod("getAmount", Class.forName("com.refinedmods.refinedstorage.api.resource.ResourceKey"));
-                rs2Item = Class.forName("com.refinedmods.refinedstorage.common.support.resource.ItemResource")
-                    .getConstructor(Item.class);
+                rs2Repository = menu.getClass().getMethod("getRepository");
             }
-            if (FluidStacks.isFluid(stack)) return 0L;
             Object repo = rs2Repository.invoke(menu);
-            return (Long) rs2Amount.invoke(repo, rs2Item.newInstance(stack.getItem()));
+            if (repo == null) return;
+            if (rs2CopyBacking == null) {
+                rs2CopyBacking = repo.getClass().getMethod("copyBackingList");
+            }
+            Object backing = rs2CopyBacking.invoke(repo);
+            if (backing == null) return;
+            if (rs2CopyState == null) {
+                rs2CopyState = backing.getClass().getMethod("copyState");
+            }
+            Collection<?> state = (Collection<?>) rs2CopyState.invoke(backing);
+            Map<String, Long> out = new HashMap<>();
+            Map<String, Long> exact = new HashMap<>();
+            for (Object ra : state) {
+                if (rs2Resource == null) {
+                    rs2Resource = ra.getClass().getMethod("resource");
+                    rs2Amount = ra.getClass().getMethod("amount");
+                }
+                Object key = rs2Resource.invoke(ra);
+                long amount = ((Number) rs2Amount.invoke(ra)).longValue();
+                if (key == null || amount <= 0) continue;
+                String className = key.getClass().getName();
+                if (className.equals("com.refinedmods.refinedstorage.common.support.resource.ItemResource")) {
+                    if (rs2ToItemStack == null) rs2ToItemStack = key.getClass().getMethod("toItemStack");
+                    ItemStack stack = (ItemStack) rs2ToItemStack.invoke(key);
+                    if (!stack.isEmpty()) {
+                        out.merge(RecipeData.itemId(stack.getItem()), amount, Long::sum);
+                        exact.merge(RecipeData.idOf(stack), amount, Long::sum);
+                    }
+                } else if (key.getClass().getSimpleName().contains("FluidResource")) {
+                    if (rs2Fluid == null) rs2Fluid = key.getClass().getMethod("fluid");
+                    Object fluid = rs2Fluid.invoke(key);
+                    if (fluid instanceof Fluid f) {
+                        String fid = FluidStacks.PREFIX + BuiltInRegistries.FLUID.getKey(f);
+                        out.merge(fid, amount, Long::sum);
+                        exact.merge(fid, amount, Long::sum);
+                    }
+                }
+            }
+            counts = out;
+            exactCounts = exact;
         } catch (NoSuchMethodException e) {
             // a Refined Storage screen that is not a grid
-            return null;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             rs2Failed = true;
             NeiAddon.LOGGER.warn("Could not read the Refined Storage grid's items; no storage counts from it", e);
-            return null;
+        }
+    }
+
+    /** Integrated Terminals storage terminal: reads the selected channel's client tabs once per refresh. */
+    private static void readIntegratedTerminals(AbstractContainerScreen<?> screen) {
+        Object menu = screen.getMenu();
+        try {
+            if (itSelectedChannel == null) {
+                itSelectedChannel = menu.getClass().getMethod("getSelectedChannel");
+                itSelectedTab = menu.getClass().getMethod("getSelectedTab");
+                itTabsClient = menu.getClass().getMethod("getTabsClient");
+            }
+            int channel = ((Number) itSelectedChannel.invoke(menu)).intValue();
+            String selected = (String) itSelectedTab.invoke(menu);
+            if (!(itTabsClient.invoke(menu) instanceof Map<?, ?> tabsMap)) return;
+            List<Object> ordered = new ArrayList<>(tabsMap.size());
+            if (selected != null && tabsMap.containsKey(selected)) ordered.add(tabsMap.get(selected));
+            for (Map.Entry<?, ?> entry : tabsMap.entrySet()) {
+                if (selected == null || !selected.equals(entry.getKey())) ordered.add(entry.getValue());
+            }
+            Set<String> seenComponents = new HashSet<>();
+            Map<String, Long> out = new HashMap<>();
+            Map<String, Long> exact = new HashMap<>();
+            for (Object tab : ordered) {
+                if (tab == null) continue;
+                Method getComp;
+                Method getRaw;
+                try {
+                    getComp = itGetComponent != null && itGetComponent.getDeclaringClass().isInstance(tab)
+                        ? itGetComponent : tab.getClass().getMethod("getIngredientComponent");
+                    getRaw = itGetRawView != null && itGetRawView.getDeclaringClass().isInstance(tab)
+                        ? itGetRawView : tab.getClass().getMethod("getRawUnfilteredIngredientsView", int.class);
+                    itGetComponent = getComp;
+                    itGetRawView = getRaw;
+                } catch (NoSuchMethodException e) {
+                    continue;
+                }
+                Object comp = getComp.invoke(tab);
+                if (comp == null) continue;
+                if (itGetCompName == null) itGetCompName = comp.getClass().getMethod("getName");
+                String compName = String.valueOf(itGetCompName.invoke(comp));
+                // minecraft:itemstack and minecraft:itemstack_crafting share the same ingredient component: count once
+                if (!seenComponents.add(compName)) continue;
+                if (itGetMatcher == null) itGetMatcher = comp.getClass().getMethod("getMatcher");
+                Object matcher = itGetMatcher.invoke(comp);
+                Method getQty = matcher != null ? itGetQuantity.get(matcher.getClass()) : null;
+                if (getQty == null) continue;
+                Object rawView = getRaw.invoke(tab, channel);
+                if (!(rawView instanceof Iterable<?> iterable)) continue;
+                for (Object inst : iterable) {
+                    if (inst == null) continue;
+                    long qty = ((Number) getQty.invoke(matcher, inst)).longValue();
+                    if (qty <= 0) continue;
+                    if (inst instanceof ItemStack item) {
+                        if (!item.isEmpty()) {
+                            out.merge(RecipeData.itemId(item.getItem()), qty, Long::sum);
+                            exact.merge(RecipeData.idOf(item), qty, Long::sum);
+                        }
+                    } else {
+                        Method gf = fluidGetter.get(inst.getClass());
+                        if (gf != null && gf.invoke(inst) instanceof Fluid f) {
+                            String fid = FluidStacks.PREFIX + BuiltInRegistries.FLUID.getKey(f);
+                            out.merge(fid, qty, Long::sum);
+                            exact.merge(fid, qty, Long::sum);
+                        }
+                    }
+                }
+            }
+            counts = out;
+            exactCounts = exact;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            itFailed = true;
+            NeiAddon.LOGGER.warn("Could not read the Integrated Terminals storage terminal's items; no storage counts from it", e);
         }
     }
 

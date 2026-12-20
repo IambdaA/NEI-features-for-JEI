@@ -53,6 +53,7 @@ public final class RecipeFilter {
     private static IRecipeCategory<?> baseCategory;
     private static List<Object> baseRecipes = List.of();
     private static List<IFocus<?>> baseFocuses = List.of();
+    private static final int MAX_INDEX = 8192;
     private static final Map<Object, Object> index = new IdentityHashMap<>();
     private static int cursor;
 
@@ -153,7 +154,6 @@ public final class RecipeFilter {
         baseCategory = null;
         baseRecipes = List.of();
         baseFocuses = List.of();
-        index.clear();
         cursor = 0;
         dirty = false;
         applyPending = false;
@@ -165,6 +165,7 @@ public final class RecipeFilter {
         Object rt = Calculator.runtime;
         if (owner != rt) {
             owner = rt;
+            index.clear();
             reset();
         }
         if (baseState == null) return;
@@ -188,7 +189,7 @@ public final class RecipeFilter {
         baseCategory = (IRecipeCategory<?>) call(fr, "getRecipeCategory");
         baseRecipes = new ArrayList<>((List<?>) call(fr, "getRecipes"));
         baseFocuses = new ArrayList<>(((IFocusGroup) call(state, "getFocuses")).getAllFocuses());
-        index.clear();
+        if (index.size() > MAX_INDEX) index.clear();
         cursor = 0;
         baseState = state;
     }
@@ -200,11 +201,13 @@ public final class RecipeFilter {
         long end = System.nanoTime() + INDEX_NANOS;
         while (cursor < baseRecipes.size() && System.nanoTime() < end) {
             Object recipe = baseRecipes.get(cursor++);
+            if (index.containsKey(recipe)) continue;
             Object entry = NONE;
             try {
                 RecipeSearch.Entry e = RecipeSearch.build(Calculator.runtime, baseCategory, recipe);
                 if (e != null) entry = e;
             } catch (RuntimeException ignored) {}
+            if (index.size() >= MAX_INDEX) index.clear();
             index.put(recipe, entry);
         }
         if (cursor >= baseRecipes.size()) {

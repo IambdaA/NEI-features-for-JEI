@@ -84,7 +84,7 @@ public final class JeiGive {
             if (toInventory && mode instanceof Enum<?> e) mode = inventoryMode(e);
             int max = Math.max(1, stack.getMaxStackSize());
             // JEI's "give to the mouse" mode: the mouse holds one stack at most. Otherwise the whole amount is given
-            // up to the safety ceiling (the user's call, 2026-11-25: a crafting plan can need several inventories of
+            // up to the safety ceiling (a crafting plan can need several inventories of
             // one item); what doesn't fit the inventory is dropped at the player's feet by the server
             long left = String.valueOf(mode).equals("MOUSE_PICKUP") ? Math.min(count, max) : ceiling(count, max);
             if (Boolean.TRUE.equals(JeiAreas.invoke(connection, "isJeiOnServer"))) {

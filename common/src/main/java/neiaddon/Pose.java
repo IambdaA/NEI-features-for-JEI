@@ -21,6 +21,11 @@ final class Pose {
         g.nextStratum();
     }
 
+    /** 26.x batches GUI draws automatically in its extractor; just run {@code draw}. */
+    static void batched(GuiGraphicsExtractor g, Runnable draw) {
+        draw.run();
+    }
+
     void pushMatrix() {
         stack.pushMatrix();
     }
