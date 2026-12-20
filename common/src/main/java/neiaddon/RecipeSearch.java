@@ -68,9 +68,10 @@ public final class RecipeSearch {
             RecipeIngredientRole role = slot.getRole();
             List<SearchQuery.Item> alts = new ArrayList<>();
             Set<String> seen = new HashSet<>();
-            for (ItemStack s : slot.getItemStacks()
-                .toList()) {
-                if (s.isEmpty() || alts.size() >= MAX_ALTERNATIVES || !seen.add(RecipeData.idOf(s))) continue;
+            java.util.Iterator<ItemStack> it = slot.getItemStacks().iterator();
+            while (it.hasNext() && alts.size() < MAX_ALTERNATIVES) {
+                ItemStack s = it.next();
+                if (s.isEmpty() || !seen.add(RecipeData.idOf(s))) continue;
                 alts.add(SearchItem.of(s));
             }
             if (alts.isEmpty()) continue;

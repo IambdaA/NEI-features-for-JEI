@@ -2,7 +2,7 @@ package neiaddon;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.stream.Collectors;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.Item;
@@ -19,6 +19,7 @@ import neiaddon.search.SearchQuery;
 public final class SearchItem implements SearchQuery.Item {
 
     private static final Map<String, SearchItem> cache = new HashMap<>();
+    private static final Map<String, String> MOD_NAMES = new ConcurrentHashMap<>();
 
     private final ItemStack stack;
     private final String id;
@@ -81,10 +82,13 @@ public final class SearchItem implements SearchQuery.Item {
     private String mod() {
         if (mod == null) {
             String ns = FluidStacks.namespaceOf(stack);
-            String display = ns;
-            try {
-                display = Platform.get().modDisplayName(ns).orElse(ns);
-            } catch (RuntimeException ignored) {}
+            String display = MOD_NAMES.computeIfAbsent(ns, k -> {
+                try {
+                    return Platform.get().modDisplayName(k).orElse(k);
+                } catch (RuntimeException ignored) {
+                    return k;
+                }
+            });
             mod = ns + " " + display;
         }
         return mod;
@@ -96,10 +100,13 @@ public final class SearchItem implements SearchQuery.Item {
             if (mc.level == null) return "";
             HotkeyTips.building = true;
             try {
-                tooltip = stack.getTooltipLines(Item.TooltipContext.of(mc.level), mc.player, TooltipFlag.Default.NORMAL)
-                    .stream()
-                    .map(c -> c.getString())
-                    .collect(Collectors.joining("\n"));
+                java.util.List<net.minecraft.network.chat.Component> lines = stack.getTooltipLines(Item.TooltipContext.of(mc.level), mc.player, TooltipFlag.Default.NORMAL);
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0, n = lines.size(); i < n; i++) {
+                    if (i > 0) sb.append('\n');
+                    sb.append(lines.get(i).getString());
+                }
+                tooltip = sb.toString();
             } catch (RuntimeException e) {
                 tooltip = "";
             } finally {
@@ -110,12 +117,14 @@ public final class SearchItem implements SearchQuery.Item {
     }
 
     private String tags() {
-        if (tags == null) tags = BuiltInRegistries.ITEM.wrapAsHolder(stack.getItem())
-            .tags()
-            .map(
-                t -> t.location()
-                    .toString())
-            .collect(Collectors.joining(" "));
+        if (tags == null) {
+            StringBuilder sb = new StringBuilder();
+            BuiltInRegistries.ITEM.wrapAsHolder(stack.getItem()).tags().forEach(t -> {
+                if (sb.length() > 0) sb.append(' ');
+                sb.append(t.location());
+            });
+            tags = sb.toString();
+        }
         return tags;
     }
 }
