@@ -25,8 +25,11 @@ import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.Slot;
 import neiaddon.CraftSlots;
 import neiaddon.EmiCompat;
+import neiaddon.IntegratedTerminals;
 import neiaddon.Lang;
 import neiaddon.NeiAddon;
+import neiaddon.Rs1Crafting;
+import neiaddon.Rs2Crafting;
 
 /**
  * One EMI recipe as a transfer target (see {@link EmiCompat.RecipeHandle}). It shows the recipe in EMI, fills the open
@@ -157,6 +160,17 @@ final class EmiTarget implements EmiCompat.RecipeHandle {
             ? standard.getCraftingSlots(menu)
             : CraftSlots.grid(menu);
         if (slots == null) return true;
+        boolean hasItems = false;
+        for (Slot slot : slots) {
+            if (slot != null && slot.hasItem()) {
+                hasItems = true;
+                break;
+            }
+        }
+        // Integrated Terminals / RS1 / RS2: QUICK_MOVE is a no-op or leaves tools in the grid; use the terminal's own clear
+        if (IntegratedTerminals.isCraftingTab(menu)) return !hasItems || IntegratedTerminals.clearGrid(menu);
+        if (Rs1Crafting.isTerminal(menu)) return !hasItems || Rs1Crafting.clearGrid(menu);
+        if (Rs2Crafting.isTerminal(menu)) return !hasItems || Rs2Crafting.clearGrid(menu);
         Minecraft mc = Minecraft.getInstance();
         boolean empty = true;
         for (Slot slot : slots) {

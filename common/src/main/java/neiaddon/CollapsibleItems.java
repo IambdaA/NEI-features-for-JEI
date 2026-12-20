@@ -251,9 +251,49 @@ public final class CollapsibleItems {
             return hit;
         }
 
-        /** Index of the first rule that matches the item, or -1. */
+        /** Index of the first rule that matches the item, or -1 (avoids allocating a BitSet per item). */
         int first(ItemStack stack, String id) {
-            return all(stack, id).nextSetBit(0);
+            int best = Integer.MAX_VALUE;
+            List<Integer> r = ids.get(id);
+            if (r != null) {
+                for (int i = 0, n = r.size(); i < n; i++) {
+                    int v = r.get(i);
+                    if (v < best) best = v;
+                }
+                if (best == 0) return 0;
+            }
+            int colon = id.indexOf(':');
+            if (colon >= 0 && !mods.isEmpty()) {
+                r = mods.get(id.substring(0, colon));
+                if (r != null) {
+                    for (int i = 0, n = r.size(); i < n; i++) {
+                        int v = r.get(i);
+                        if (v < best) best = v;
+                    }
+                    if (best == 0) return 0;
+                }
+            }
+            for (int i = 0, n = patterns.size(); i < n; i++) {
+                int rule = patternRules.get(i);
+                if (rule < best && patterns.get(i).matcher(id).matches()) {
+                    best = rule;
+                    if (best == 0) return 0;
+                }
+            }
+            if (!tags.isEmpty()) {
+                final int[] bestRef = { best };
+                stack.getTags().forEach(k -> {
+                    List<Integer> q = tags.get(k.location().toString());
+                    if (q != null) {
+                        for (int i = 0, n = q.size(); i < n; i++) {
+                            int v = q.get(i);
+                            if (v < bestRef[0]) bestRef[0] = v;
+                        }
+                    }
+                });
+                best = bestRef[0];
+            }
+            return best == Integer.MAX_VALUE ? -1 : best;
         }
     }
 

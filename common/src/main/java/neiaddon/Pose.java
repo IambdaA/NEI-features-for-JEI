@@ -1,7 +1,18 @@
 package neiaddon;
 
+import java.util.Arrays;
+import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.entity.ItemRenderer;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.world.item.ItemDisplayContext;
+import net.minecraft.world.item.ItemStack;
+import org.joml.Matrix4f;
 
 /**
  * A 2D-style view of GuiGraphics' PoseStack (26.x has a flat Matrix3x2fStack; this keeps the same method names so the
@@ -109,6 +120,109 @@ final class Pose {
             draw.run();
         } finally {
             pose.popMatrix();
+        }
+    }
+
+    /** Runs GUI fill/blit calls without flushing between each one (collapses a group into one draw call). */
+    static void batched(GuiGraphics g, Runnable draw) {
+        g.drawManaged(draw);
+    }
+
+    /**
+     * Batches non-overlapping plain baked-model item renders on 1.20.1 and 1.21.1 into two lighting passes (3D-lit and
+     * flat-lit) so a panel flushes twice instead of once per slot. Fluids, carriers and custom-rendered models return
+     * false from {@link #add} and fall back to {@link FluidStacks#item}.
+     */
+    static final class ItemBatch {
+        private static final Matrix4f FLIP_Y = new Matrix4f().scaling(1.0F, -1.0F, 1.0F);
+
+        private static final class Pass {
+            ItemStack[] stacks = new ItemStack[32];
+            BakedModel[] models = new BakedModel[32];
+            int[] xs = new int[32];
+            int[] ys = new int[32];
+            int count;
+
+            void add(ItemStack stack, BakedModel model, int x, int y) {
+                if (count == stacks.length) {
+                    int next = count << 1;
+                    stacks = Arrays.copyOf(stacks, next);
+                    models = Arrays.copyOf(models, next);
+                    xs = Arrays.copyOf(xs, next);
+                    ys = Arrays.copyOf(ys, next);
+                }
+                stacks[count] = stack;
+                models[count] = model;
+                xs[count] = x;
+                ys[count] = y;
+                count++;
+            }
+
+            void clear() {
+                Arrays.fill(stacks, 0, count, null);
+                Arrays.fill(models, 0, count, null);
+                count = 0;
+            }
+        }
+
+        private final Pass lit = new Pass();
+        private final Pass flat = new Pass();
+
+        void reset() {
+            lit.clear();
+            flat.clear();
+        }
+
+        /** Queues a stack for cell top-left {@code (x, y)}; the item itself draws at {@code (+1, +1)} inside the cell. */
+        boolean add(ItemStack stack, int x, int y) {
+            if (stack.isEmpty() || FluidStacks.isFluid(stack) || FluidStacks.isIngredient(stack)) return false;
+            Minecraft mc = Minecraft.getInstance();
+            BakedModel model = mc.getItemRenderer().getModel(stack, mc.level, mc.player, 0);
+            if (model.isCustomRenderer()) return false;
+            (model.usesBlockLight() ? lit : flat).add(stack, model, x, y);
+            return true;
+        }
+
+        void flush(GuiGraphics g, int slot) {
+            if (lit.count == 0 && flat.count == 0) return;
+            ItemRenderer ir = Minecraft.getInstance().getItemRenderer();
+            PoseStack ps = g.pose();
+            MultiBufferSource.BufferSource buf = g.bufferSource();
+            boolean scaled = slot != 18;
+            float factor = scaled ? slot / 18f : 1f;
+            g.flush();
+            if (lit.count > 0) {
+                renderPass(ir, ps, buf, lit, scaled, factor);
+                g.flush();
+            }
+            if (flat.count > 0) {
+                Lighting.setupForFlatItems();
+                try {
+                    renderPass(ir, ps, buf, flat, scaled, factor);
+                    g.flush();
+                } finally {
+                    Lighting.setupFor3DItems();
+                }
+            }
+            reset();
+        }
+
+        private static void renderPass(ItemRenderer ir, PoseStack ps, MultiBufferSource buf, Pass pass,
+            boolean scaled, float factor) {
+            for (int i = 0; i < pass.count; i++) {
+                ps.pushPose();
+                try {
+                    ps.translate(pass.xs[i], pass.ys[i], 0f);
+                    if (scaled) ps.scale(factor, factor, 1f);
+                    ps.translate(9f, 9f, 150f);
+                    ps.mulPoseMatrix(FLIP_Y);
+                    ps.scale(16.0F, 16.0F, 16.0F);
+                    ir.render(pass.stacks[i], ItemDisplayContext.GUI, false, ps, buf,
+                        LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, pass.models[i]);
+                } finally {
+                    ps.popPose();
+                }
+            }
         }
     }
 }

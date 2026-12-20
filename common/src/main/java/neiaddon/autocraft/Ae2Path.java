@@ -6,10 +6,13 @@ import java.util.List;
 import java.util.Map;
 import neiaddon.Ae2Crafting;
 import neiaddon.FluidStacks;
+import neiaddon.IntegratedTerminals;
 import neiaddon.Lang;
 import neiaddon.NeiAddon;
 import neiaddon.RecipeData;
 import neiaddon.RecipeLookup;
+import neiaddon.Rs1Crafting;
+import neiaddon.Rs2Crafting;
 import neiaddon.Tools;
 import neiaddon.chain.ChainItem;
 import net.minecraft.client.Minecraft;
@@ -398,11 +401,15 @@ final class Ae2Path {
      * AE2 terminal what the chain makes on the way goes into the network first ({@link #ae2ToNetwork}), and anything with no
      * room in the inventory goes there too; only when neither takes it does the run stop.
      */
+    static boolean hasNetwork() {
+        return ae2 || cursorCraft;
+    }
+
     static void deposit(Minecraft mc, ItemStack carried) {
         if (ae2ToNetwork(carried) && ae2PutIntoNetwork(carried)) return;
         Slot target = inventorySlotFor(carried);
         if (target == null) {
-            if (ae2 && ae2PutIntoNetwork(carried)) return;
+            if (hasNetwork() && ae2PutIntoNetwork(carried)) return;
             fail(Lang.get("neiaddon.autocraft.why.no_room_cursor"));
             return;
         }
@@ -412,11 +419,12 @@ final class Ae2Path {
     }
 
     /**
-     * AE2: true for a stack the chain made on the way (not an item asked for): it goes into the network, where AE2 refills
-     * the grid from (it never refills from the player's inventory), instead of filling the inventory.
+     * AE2 / RS1 / RS2 / Integrated Terminals: true for a stack the chain made on the way (not an item asked for): it
+     * goes into storage, where the terminal refills the grid from (never from the player's inventory), instead of filling
+     * the inventory.
      */
     static boolean ae2ToNetwork(ItemStack carried) {
-        if (!ae2) return false;
+        if (!hasNetwork()) return false;
         String id = plainId(RecipeData.idOf(carried));
         // by item, any subtype: when in doubt it is an item asked for and stays with the player
         return !ae2Refused.contains(id) && askedFor.stream().noneMatch(asked -> plainId(asked).equals(id));
@@ -440,8 +448,12 @@ final class Ae2Path {
         if (ae2PutTries >= AE2_PUT_TRIES) return false;
         ae2PutTries++;
         ae2Carried = carried.copy();
-        if (!Ae2Crafting.putCarriedIntoNetwork(menu)) return false;
-        NeiAddon.LOGGER.info("Autocrafting: putting {} into the AE2 network", carried.getHoverName().getString());
+        boolean sent = ae2 ? Ae2Crafting.putCarriedIntoNetwork(menu)
+            : rs1 ? Rs1Crafting.putCarriedIntoNetwork(menu)
+            : rs2 ? Rs2Crafting.putCarriedIntoNetwork(menu)
+            : integratedTerminal && IntegratedTerminals.putCarriedIntoStorage(menu);
+        if (!sent) return false;
+        NeiAddon.LOGGER.info("Autocrafting: putting {} into storage", ae2Carried.getHoverName().getString());
         ae2Putting = true;
         waited = 0;
         lastWasCraft = false;
@@ -449,11 +461,19 @@ final class Ae2Path {
     }
 
     /**
-     * AE2: while the cursor's stack goes into the network, waits for the cursor to change (the server answers it). True while
-     * still waiting; when the cursor did not change in time it goes on, and the stack is tried again (or the run stops).
+     * AE2 / RS1 / RS2 / Integrated Terminals: while the cursor's stack goes into storage, waits for the cursor to change
+     * (or settles briefly for Integrated Terminals, which empties the client cursor synchronously). True while still waiting.
      */
     static boolean ae2PutWait() {
         if (!ae2Putting) return false;
+        if (integratedTerminal) {
+            if (++waited < IT_PUT_SETTLE_TICKS) return true;
+            ae2Putting = false;
+            waited = 0;
+            ItemStack carried = menu.getCarried();
+            if (carried.isEmpty() || ItemStack.isSameItemSameTags(carried, ae2Carried) && carried.getCount() < ae2Carried.getCount()) ae2PutTries = 0;
+            return false;
+        }
         ItemStack carried = menu.getCarried();
         if (ItemStack.matches(carried, ae2Carried) && ++waited <= TIMEOUT) return true;
         ae2Putting = false;

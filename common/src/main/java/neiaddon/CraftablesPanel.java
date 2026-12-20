@@ -28,6 +28,7 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import neiaddon.event.EventPriority;
 import neiaddon.event.SubscribeEvent;
@@ -65,19 +66,61 @@ public final class CraftablesPanel {
         final ItemStack out;
         final String id;
         final String outId;
+        /** Required item choices per input slot (empty slots or slots accepting fluids/carriers are omitted to avoid false negatives). */
+        final List<Set<Item>> inputItems;
         /** The recipe's shape when it comes from EMI, which has no JEI layout to read it from; else null. */
         final RecipeShape shape;
 
         Cached(RecipeLookup.Target<?> target, ItemStack out, String id) {
-            this(target, out, id, null);
+            this(target, out, id, List.of(), null);
         }
 
-        Cached(RecipeLookup.Target<?> target, ItemStack out, String id, RecipeShape shape) {
+        Cached(RecipeLookup.Target<?> target, ItemStack out, String id, List<Set<Item>> inputItems) {
+            this(target, out, id, inputItems, null);
+        }
+
+        Cached(RecipeLookup.Target<?> target, ItemStack out, String id, List<Set<Item>> inputItems, RecipeShape shape) {
             this.target = target;
             this.out = out;
             this.id = id;
             this.outId = RecipeData.idOf(out);
+            this.inputItems = inputItems;
             this.shape = shape;
+        }
+
+        boolean hasAvailableInputs(Set<Item> available) {
+            for (int i = 0, n = inputItems.size(); i < n; i++) {
+                Set<Item> slot = inputItems.get(i);
+                boolean hit = false;
+                for (Item item : slot) {
+                    if (available.contains(item)) {
+                        hit = true;
+                        break;
+                    }
+                }
+                if (!hit) return false;
+            }
+            return true;
+        }
+
+        private static List<Set<Item>> summarizeInputs(RecipeShape shape) {
+            if (shape == null || shape.inputs.isEmpty()) return List.of();
+            List<Set<Item>> summary = new ArrayList<>();
+            for (RecipeShape.Slot slot : shape.inputs) {
+                if (slot.alts.isEmpty()) continue;
+                Set<Item> items = Collections.newSetFromMap(new IdentityHashMap<>());
+                boolean plainOnly = true;
+                for (RecipeShape.Alt alt : slot.alts) {
+                    ItemStack st = alt.stack();
+                    if (st.isEmpty() || FluidStacks.isFluid(st) || FluidStacks.isIngredient(st)) {
+                        plainOnly = false;
+                        break;
+                    }
+                    items.add(st.getItem());
+                }
+                if (plainOnly && !items.isEmpty()) summary.add(items);
+            }
+            return summary.isEmpty() ? List.of() : summary;
         }
 
         boolean favorite() {
@@ -101,10 +144,15 @@ public final class CraftablesPanel {
         final Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         final Set<String> seenEmi = new java.util.HashSet<>();
         final List<Cached> craftable = new ArrayList<>();
+        final Set<Item> availableItems = Collections.newSetFromMap(new IdentityHashMap<>());
 
         Job(AbstractContainerMenu menu, Player player) {
             this.menu = menu;
             this.player = player;
+            for (Slot slot : menu.slots) {
+                ItemStack st = slot.getItem();
+                if (!st.isEmpty()) availableItems.add(st.getItem());
+            }
         }
     }
 
@@ -264,12 +312,12 @@ public final class CraftablesPanel {
             if (!found.shape().outputs.isEmpty()) {
                 RecipeShape.Alt out = found.shape().outputs.get(0).chosen();
                 c = new Cached(RecipeLookup.Target.ofEmi(found.handle()),
-                    out.stack().copyWithCount(out.count()), id, found.shape());
+                    out.stack().copyWithCount(out.count()), id, Cached.summarizeInputs(found.shape()), found.shape());
             }
             if (emiCache.size() >= MAX_CACHE) emiCache.clear();
             emiCache.put(id, c);
         }
-        if (c != NONE && c.target.canTransfer(j.menu, j.player, true)) j.craftable.add(c);
+        if (c != NONE && c.hasAvailableInputs(j.availableItems) && c.target.canTransfer(j.menu, j.player, true)) j.craftable.add(c);
     }
 
     private static <R> void evaluate(IJeiRuntime rt, Job j, IRecipeCategory<R> category, R recipe) {
@@ -292,13 +340,13 @@ public final class CraftablesPanel {
                     RecipeShape.Alt out = shape.outputs.get(0)
                         .chosen();
                     c = new Cached(new RecipeLookup.Target<>(category, recipe, slots),
-                        out.stack().copyWithCount(out.count()), id);
+                        out.stack().copyWithCount(out.count()), id, Cached.summarizeInputs(shape));
                 }
             }
             if (cache.size() >= MAX_CACHE) cache.clear();
             cache.put(recipe, c);
         }
-        if (c != NONE && c.target.canTransfer(j.menu, j.player, true)) j.craftable.add(c);
+        if (c != NONE && c.hasAvailableInputs(j.availableItems) && c.target.canTransfer(j.menu, j.player, true)) j.craftable.add(c);
     }
 
     private static List<Cached> publish(List<Cached> found) {
@@ -426,20 +474,30 @@ public final class CraftablesPanel {
 
     private static void draw(GuiGraphics g, Screen s, Rect2i r, int mx, int my) {
         Font font = Minecraft.getInstance().font;
-        g.fill(r.getX(), r.getY(), r.getX() + r.getWidth(), r.getY() + r.getHeight(), BACKGROUND);
-        // NEI marks the top edge with a dashed line
-        for (int x = r.getX(); x < r.getX() + r.getWidth(); x += 4) {
-            g.fill(x, r.getY(), Math.min(x + 2, r.getX() + r.getWidth()), r.getY() + 1, 0xFFA0A0A0);
-        }
         int cols = cols(s);
-        for (int row = 0; row < visibleRows(s); row++) {
+        int rows = visibleRows(s);
+        Pose.batched(g, () -> {
+            g.fill(r.getX(), r.getY(), r.getX() + r.getWidth(), r.getY() + r.getHeight(), BACKGROUND);
+            // NEI marks the top edge with a dashed line
+            for (int x = r.getX(); x < r.getX() + r.getWidth(); x += 4) {
+                g.fill(x, r.getY(), Math.min(x + 2, r.getX() + r.getWidth()), r.getY() + 1, 0xFFA0A0A0);
+            }
+            if (hoverIndex >= 0 && hoverIndex < results.size()) {
+                int rel = hoverIndex - scroll * cols;
+                if (rel >= 0 && rel < rows * cols) {
+                    int hx = r.getX() + PAD + (rel % cols) * CELL;
+                    int hy = r.getY() + PAD + (rel / cols) * CELL;
+                    g.fill(hx, hy, hx + CELL, hy + CELL, HIGHLIGHT);
+                }
+            }
+        });
+        for (int row = 0; row < rows; row++) {
             for (int col = 0; col < cols; col++) {
                 int index = (scroll + row) * cols + col;
                 if (index >= results.size()) return;
                 int x = r.getX() + PAD + col * CELL;
                 int y = r.getY() + PAD + row * CELL;
                 ItemStack out = results.get(index).out;
-                if (index == hoverIndex) g.fill(x, y, x + CELL, y + CELL, HIGHLIGHT);
                 FluidStacks.item(g, out, x + 1, y + 1);
                 g.renderItemDecorations(font, out, x + 1, y + 1, null);
             }

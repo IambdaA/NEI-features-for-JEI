@@ -44,6 +44,8 @@ final class Run {
         AE2_CLEAR,
         /** AE2: the recipe's ingredients the inventory holds are shift-clicked into the network, before the fill. */
         AE2_STORE,
+        /** RS1/RS2/Integrated Terminals: clears the grid into storage before the next recipe transfer. */
+        TERM_CLEAR,
         /** The server crafts the visit's recipe by itself; this waits for its answer (see {@link ServerPath#sendServerCraft}). */
         SERVER_CRAFT,
         /**
@@ -223,6 +225,19 @@ final class Run {
      * craft is counted by the cursor, not by the grid), and the cleanup puts the grid back into the network.
      */
     static boolean ae2;
+
+    /**
+     * Refined Storage 1/2 crafting grid or Integrated Terminals crafting tab: recipes transfer through the terminal's
+     * own packet, and crafts are picked one at a time onto the cursor (shift-clicking either auto-crafts a stack or is
+     * a server-side no-op).
+     */
+    static boolean rs1, rs2, integratedTerminal, cursorCraft;
+    static ItemStack termCarried = ItemStack.EMPTY;
+    static int termAdds, termSent, termRefillWait, termCraftWait, termClearTries, termSettleId, termSettleQuiet;
+    static boolean termCleared;
+    static final int TERM_BURST = 8;
+    static final int TERM_REFILL_TICKS = 3;
+    static final int IT_PUT_SETTLE_TICKS = 2;
 
     /**
      * Whether this run lets the server do each visit's crafts (see {@link CraftServer}): a vanilla crafting table or

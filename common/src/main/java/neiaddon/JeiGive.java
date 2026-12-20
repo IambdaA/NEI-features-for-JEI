@@ -60,11 +60,9 @@ public final class JeiGive {
     }
 
     /**
-     * Is a click on the addon's or EMI's list a give? Any of the three modes says yes (#36, the user's
-     * decision 2026-11-22: if either mod is in cheat mode it works): this addon's Cheat Mode, JEI's own toggle (it
-     * counts again even with EMI installed, overriding the 2026-11-17 decision that only EMI's mode counts there),
-     * or EMI's cheat mode (its setting: Always, or Creative Only in creative on newer EMI). Under EMI the clicks are
-     * still Ctrl + click. Nothing is written into EMI's config.
+     * Is a click on the addon's or EMI's list a give? Any of the three modes says yes (#36: if either mod is in cheat
+     * mode it works): this addon's Cheat Mode, JEI's own toggle, or EMI's cheat mode (its setting: Always, or Creative
+     * Only in creative on newer EMI). Under EMI the clicks are still Ctrl + click. Nothing is written into EMI's config.
      */
     static boolean cheatingForClicks() {
         if (!EmiCompat.installed()) return cheating();
@@ -89,14 +87,10 @@ public final class JeiGive {
             giveCreative(mc, stack, count);
             return true;
         }
-        // #36 (the user's decision 2026-11-22): each server accepts only its own give, so the packet
-        // follows the mode that is on. JEI's toggle is read from the server: while it is on, JEI's server takes
-        // JEI's packet below (that also covers this addon's Cheat Mode); while it is off and EMI's cheat mode is
-        // on, the give goes through EMI's own packet instead - EMI's server takes it for operators and creative
-        // players only (its setting is client side and never reaches the server), exactly what EMI's own
-        // Ctrl + click would do there. EMI's packet follows JEI's give mode too (see giveToCursor). If that route
-        // is not open either, the JEI way below is kept as before.
-        if (EmiCompat.installed() && EmiCompat.cheatMode() && !jeiCheating() && EmiCompat.giveEmi(stack, count, giveToCursor(toInventory))) return true;
+        // #36 / #70: EMI's server packet checks only operator/creative (not EMI's client-side cheatMode setting),
+        // so whenever EMI is installed and JEI's own cheat mode is off, give through EMI's own packet. If EMI is
+        // not on the server, giveEmi returns false and the JEI way below is kept as before.
+        if (EmiCompat.installed() && !jeiCheating() && EmiCompat.giveEmi(stack, count, giveToCursor(toInventory))) return true;
         if (failed) return false;
         try {
             Class<?> internal = internal();
@@ -107,7 +101,7 @@ public final class JeiGive {
             Object mode = giveModeOf(config, toInventory);
             int max = Math.max(1, stack.getMaxStackSize());
             // JEI's "give to the mouse" mode: the mouse holds one stack at most. Otherwise the whole amount is given
-            // up to the safety ceiling (the user's call, 2026-11-25: a crafting plan can need several inventories of
+            // up to the safety ceiling (a crafting plan can need several inventories of
             // one item); what doesn't fit the inventory is dropped at the player's feet by the server
             long left = String.valueOf(mode).equals("MOUSE_PICKUP") ? Math.min(count, max) : ceiling(count, max);
             if (Boolean.TRUE.equals(JeiAreas.invoke(connection, "isJeiOnServer"))) {
@@ -207,16 +201,32 @@ public final class JeiGive {
     }
 
     /**
+     * Puts {@code count} of the item onto the cursor under EMI (matching EMI's Ctrl + middle click), falling back to JEI's
+     * mouse-pickup packet when EMI is not on the server or JEI's cheat mode is on.
+     */
+    static boolean giveCursor(ItemStack stack, int count) {
+        if (FluidStacks.isFluid(stack) && count > 0) {
+            ItemStack bucket = FluidStacks.bucketOf(stack);
+            return !bucket.isEmpty() && giveCursor(bucket, 1);
+        }
+        if (stack.isEmpty() || FluidStacks.isMilli(stack) || count <= 0) return false;
+        int n = Math.min(count, Math.max(1, Math.min(64, stack.getMaxStackSize())));
+        if (EmiCompat.installed() && !jeiCheating() && EmiCompat.setCursorEmi(stack.copyWithCount(n))) return true;
+        return giveToMouse(stack, n);
+    }
+
+    /**
      * With EMI installed its item list takes the presses on its stacks before any screen sees them, so they are read here first.
      * On a container screen (not a recipe screen, no text typed): with the cursor empty, Ctrl + click gives the stack under the
-     * mouse while {@link #cheatingForClicks()} (left: the Stack Controls amount, right: one). With an item on the cursor, only
-     * this addon's Cheat Mode deletes it or takes one off (as over the bookmark panel); EMI's own cheat mode does that itself.
+     * mouse while {@link #cheatingForClicks()} (left: the Stack Controls amount to inventory, right: one to inventory, middle:
+     * one to cursor), matching EMI's default cheat binds. With an item on the cursor, only this addon's Cheat Mode deletes it or
+     * takes one off on left/right click (as over the bookmark panel); EMI's own cheat mode does that itself.
      * Everything else is EMI's.
      */
     @SubscribeEvent
     static void onEmiListPressed(InputEvent.MouseButtonPre event) {
         int button = event.getButton();
-        if (button != 0 && button != 1 || !EmiCompat.installed()) return;
+        if ((button != 0 && button != 1 && button != 2) || !EmiCompat.installed()) return;
         Screen screen = McCompat.screen();
         if (!(screen instanceof AbstractContainerScreen<?> container) || RecipeHearts.isRecipesScreen(screen) || CalcKeys.typing()) return;
         ItemStack held = container.getMenu()
@@ -224,14 +234,19 @@ public final class JeiGive {
         if (held.isEmpty()) {
             boolean ctrlOnly = McCompat.ctrl() && !McCompat.shift() && !McCompat.alt();
             if (!ctrlOnly || !cheatingForClicks()) return;
-        } else if (AddonConfig.CHEAT_MODE.get() != 2 || EmiCompat.cheatMode()) {
+        } else if (button == 2 || AddonConfig.CHEAT_MODE.get() != 2 || EmiCompat.cheatMode()) {
             return;
         }
         ItemStack stack = emiSidebarStackUnderMouse();
         if (stack.isEmpty()) return;
-        boolean used = held.isEmpty()
-            ? give(stack, button == 0 ? QuantityField.scrollMultiplier(stack) : 1)
-            : HeldItemDelete.deleteHeld(screen, container.getMenu(), button);
+        boolean used;
+        if (held.isEmpty()) {
+            used = button == 2
+                ? giveCursor(stack, 1)
+                : give(stack, button == 0 ? QuantityField.scrollMultiplier(stack) : 1, true);
+        } else {
+            used = HeldItemDelete.deleteHeld(screen, container.getMenu(), button);
+        }
         if (!used) return;
         event.setCanceled(true);
         // the release of this press is kept from EMI and the screen too (see ReleaseGuard)

@@ -10,6 +10,7 @@ import neiaddon.CraftSlots;
 import neiaddon.Lang;
 import neiaddon.NeiAddon;
 import neiaddon.RecipeData;
+import neiaddon.Rs2Crafting;
 import neiaddon.Tools;
 import neiaddon.chain.ChainItem;
 import neiaddon.chain.GridMath;
@@ -55,7 +56,7 @@ final class Cleanup {
             if (ae2ToNetwork(carried) && ae2PutIntoNetwork(carried)) return;
             Slot target = inventorySlotFor(carried);
             if (target == null) {
-                if (ae2 && ae2PutIntoNetwork(carried)) return;
+                if (hasNetwork() && ae2PutIntoNetwork(carried)) return;
                 NeiAddon.LOGGER.info("Autocrafting: no room in the inventory for what is on the cursor; it stays there");
                 stop();
                 return;
@@ -82,9 +83,24 @@ final class Cleanup {
             afterCleanup();
             return;
         }
+        if (cursorCraft) {
+            boolean filled = gridSlots.stream().anyMatch(Slot::hasItem);
+            if (filled && !termCleared) {
+                termCleared = true;
+                waited = 0;
+                if (!clearTerminalGrid()) {
+                    stop();
+                    return;
+                }
+                return;
+            }
+            if (filled && ++waited <= TIMEOUT) return;
+            afterCleanup();
+            return;
+        }
         for (Slot slot : gridSlots) {
             if (slot.hasItem() && cleaned.add(slot)) {
-                send(mc, slot.index, true);
+                send(mc, slot.index, !integratedTerminal);
                 return;
             }
         }
@@ -124,7 +140,7 @@ final class Cleanup {
      * that a grid slot is never taken for storage.
      */
     static boolean storageSlot(Slot slot) {
-        return !ae2 && !gridSlots.isEmpty() && !(slot.container instanceof Inventory) && !gridSlots.contains(slot) && !CraftSlots.isResult(slot);
+        return !ae2 && !cursorCraft && !gridSlots.isEmpty() && !(slot.container instanceof Inventory) && !gridSlots.contains(slot) && !CraftSlots.isResult(slot);
     }
 
     /** Per item: what the storage slots (or the player's main inventory and hotbar) hold now. */

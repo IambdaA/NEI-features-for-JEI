@@ -62,13 +62,13 @@ final class ClickPath {
         // Autocrafting Speed: a full fill holds up to a stack of sets, so under a limit below 64 the fill is one set
         // and the visit crafts one set per click (a tool recipe's top-up is capped by the limit itself)
         int speed = Speed.limit();
-        full = !ae2 && !toolInGrid && !unstackableInput(recipeId) && !gridSlots.isEmpty() && walker.remaining() > 1
+        full = !ae2 && !cursorCraft && !toolInGrid && !unstackableInput(recipeId) && !gridSlots.isEmpty() && walker.remaining() > 1
             && (speed == 0 || speed >= 64);
         sendCount++;
         if (target == null || !target.transfer(menu, mc.player, full)) {
             String why = target == null ? "recipe not found" : refusedWhy(target, mc);
-            if (ae2 && target != null && ae2Retried.add(recipeId)) {
-                // AE2's view of the network can lag just behind a put: asked once more after a short wait
+            if ((ae2 || cursorCraft) && target != null && ae2Retried.add(recipeId)) {
+                // a terminal's view of storage can lag just behind a put or clear: asked once more after a short wait
                 NeiAddon.LOGGER.info("Autocrafting: transfer of {} was refused ({}); asking again shortly", recipeId, why);
                 ae2RetryWait = AE2_RETRY_TICKS;
                 return;
@@ -89,7 +89,7 @@ final class ClickPath {
         // sync can pick a stale cell, and the server then has no tool in the grid. If no tool is to be had,
         // no click could work, so the grid is left to the next visit's verified emptying and the recipe is
         // deferred or given up in ADD_TOOL
-        if (!ae2) {
+        if (!ae2 && !cursorCraft) {
             // JEI's grid fill is optimistic: it moves the items into the grid here without waiting for the
             // server's answer. When the server refused that fill ("was given an empty inventory slot as an
             // ingredient source"), this side would keep a grid and an inventory the server does not have,
@@ -276,6 +276,10 @@ final class ClickPath {
     static void clicks(Minecraft mc, Slot result) {
         if (ae2) {
             ae2Clicks(mc, result);
+            return;
+        }
+        if (cursorCraft) {
+            terminalClicks(mc, result);
             return;
         }
         if (settling) {
@@ -680,6 +684,99 @@ final class ClickPath {
     }
 
     /**
+     * {@link #clicks} for Refined Storage 2 crafting grids and Integrated Terminals crafting tabs: picks one craft
+     * at a time onto the cursor and measures the cursor growth after the server answers. Avoids shift-clicking (which
+     * is a server-side no-op in Integrated Terminals and crafts a whole stack in RS2).
+     */
+    static void terminalClicks(Minecraft mc, Slot result) {
+        if (ae2PutWait()) return;
+        if (awaiting) {
+            if (menu.getStateId() == clickState) {
+                if (++waited > TIMEOUT) fail(Lang.get("neiaddon.autocraft.why.no_answer_click"));
+                return;
+            }
+            if (lastWasCraft) {
+                ItemStack carried = menu.getCarried();
+                int grew = carried.getCount() - termCarried.getCount();
+                boolean added = !carried.isEmpty()
+                    && (termCarried.isEmpty() || ItemStack.isSameItemSameTags(carried, termCarried))
+                    && grew > 0 && termAdds > 0 && grew % termAdds == 0;
+                if (!added) {
+                    if (ItemStack.matches(carried, termCarried) && ++termCraftWait <= 6) return;
+                    awaiting = false;
+                    termCraftWait = 0;
+                    termSettleQuiet = 0;
+                    if (!result.hasItem()) {
+                        clicksLeft = 0;
+                    } else {
+                        NeiAddon.LOGGER.info("Autocrafting count: {} crafted {}, {} left (grid:{})", current, clicksMade, walker.remaining(), describeGrid());
+                        fail(Lang.get("neiaddon.autocraft.why.crafted_nothing"));
+                        return;
+                    }
+                } else {
+                    long crafted = grew / termAdds;
+                    if (crafted < termSent) {
+                        int id = menu.getStateId();
+                        if (id != termSettleId) {
+                            termSettleId = id;
+                            termSettleQuiet = 0;
+                            return;
+                        }
+                        if (++termSettleQuiet < SETTLE_TICKS) return;
+                    }
+                    awaiting = false;
+                    termCraftWait = 0;
+                    termSettleQuiet = 0;
+                    noteCrafted(crafted);
+                    clicksLeft -= crafted;
+                    clicksMade += crafted;
+                }
+            } else {
+                awaiting = false;
+                termCraftWait = 0;
+                termSettleQuiet = 0;
+            }
+        }
+        ItemStack carried = menu.getCarried();
+        if (clicksLeft > 0 && !result.hasItem()) {
+            if (termRefillWait++ < TERM_REFILL_TICKS) return;
+            clicksLeft = 0;
+        }
+        termRefillWait = 0;
+        if (clicksLeft <= 0) {
+            if (!carried.isEmpty()) {
+                deposit(mc, carried);
+                return;
+            }
+            NeiAddon.LOGGER.info("Autocrafting count: {} crafted {}, {} left (grid:{})", current, clicksMade, walker.remaining(), describeGrid());
+            phase = Phase.NEXT;
+            return;
+        }
+        ItemStack out = result.getItem();
+        if (wrongResult(result)) return;
+        boolean fits = carried.isEmpty()
+            || ItemStack.isSameItemSameTags(carried, out) && carried.getCount() + out.getCount() <= carried.getMaxStackSize();
+        if (!fits) {
+            deposit(mc, carried);
+            return;
+        }
+        int roomCrafts = (out.getMaxStackSize() - carried.getCount()) / out.getCount();
+        int burst = (int) Math.min(TERM_BURST, Math.min(clicksLeft, roomCrafts));
+        if (Speed.limit() > 0) burst = (int) Math.min(burst, Speed.allowed(burst));
+        if (burst < 1) return;
+        termCarried = carried.copy();
+        termAdds = out.getCount();
+        termSent = burst;
+        termCraftWait = 0;
+        termSettleQuiet = 0;
+        Speed.spend(burst);
+        for (int i = 0; i < burst; i++) {
+            send(mc, result.index, false);
+        }
+        lastWasCraft = true;
+    }
+
+    /**
      * The WAIT_RESULT phase of {@link Runner#onTick}: reads the filled grid and starts the craft.
      * Returns true where the original case body returned, so the tick ends.
      */
@@ -695,6 +792,20 @@ final class ClickPath {
                 phase = Phase.CLICKS;
                 waited = 0;
                 clicks(mc, result);
+                return true;
+            }
+            if (cursorCraft) {
+                clicksLeft = walker.remaining();
+                clicksMade = 0;
+                hadTool = hasToolInGrid();
+                awaiting = false;
+                waited = 0;
+                termRefillWait = 0;
+                termSent = 0;
+                termCraftWait = 0;
+                termSettleQuiet = 0;
+                phase = Phase.CLICKS;
+                terminalClicks(mc, result);
                 return true;
             }
             // Also after a single-set fill (see NEXT: no batched fill into a tool-carrying
