@@ -125,6 +125,10 @@ public final class AddonConfig {
         .comment("Most rows of icons in a bookmark group's crafting chain tooltip, 0 for no limit (NEI maxVerticalTooltipRows).")
         .defineInRange("bookmarkTooltipRows", 5, 0, 50);
 
+    public static final ConfigSpec.BooleanValue BM_TIP_VERTICAL = B
+        .comment("Show vertical named lists in a group's crafting chain tooltip (missing items and ingredients while holding Shift, and single-output chain results) instead of icon grids.")
+        .define("bookmarkTooltipVertical", true);
+
     public static final ConfigSpec.IntValue KEY_DEFAULTS = B
         .comment("Internal: set once the addon has put its unbound keys back on their defaults (done once per version of that fix).")
         .defineInRange("keyDefaultsDone", 0, 0, 100);

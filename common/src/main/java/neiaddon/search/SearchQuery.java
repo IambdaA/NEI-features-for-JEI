@@ -3,8 +3,8 @@ package neiaddon.search;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -37,6 +37,11 @@ public final class SearchQuery {
     }
 
     private record Term(char prefix, String text, boolean regex) implements Node {
+
+        Term {
+            if (!regex) lower(text);
+            else compile(text);
+        }
 
         @Override
         public boolean matches(Item item) {
@@ -294,34 +299,65 @@ public final class SearchQuery {
     public static boolean textMatches(String haystack, String lowerHaystack, String term, boolean regex) {
         if (haystack == null) return false;
         if (!regex) return (lowerHaystack != null ? lowerHaystack : haystack.toLowerCase()).contains(lower(term));
-        Pattern p = pattern(term);
-        return p != null && p.matcher(haystack).find();
+        Compiled c = compile(term);
+        if (c == INVALID) return false;
+        if (c.asciiLiteralLower != null) {
+            return (lowerHaystack != null ? lowerHaystack : haystack.toLowerCase()).contains(c.asciiLiteralLower);
+        }
+        return c.matcher.get().reset(haystack).find();
     }
 
+    private static final class Compiled {
+        final Pattern pattern;
+        final ThreadLocal<Matcher> matcher;
+        final String asciiLiteralLower;
+
+        Compiled(Pattern pattern, String asciiLiteralLower) {
+            this.pattern = pattern;
+            this.asciiLiteralLower = asciiLiteralLower;
+            this.matcher = pattern == null ? null : ThreadLocal.withInitial(() -> pattern.matcher(""));
+        }
+    }
+
+    private static final Compiled INVALID = new Compiled(null, null);
     private static final Map<String, String> LOWER = new ConcurrentHashMap<>();
-    private static final Map<String, Optional<Pattern>> PATTERNS = new ConcurrentHashMap<>();
+    private static final Map<String, Compiled> PATTERNS = new ConcurrentHashMap<>();
 
     private static String lower(String term) {
         String l = LOWER.get(term);
         if (l == null) {
-            if (LOWER.size() > 256) LOWER.clear();
+            if (LOWER.size() > 512) LOWER.clear();
             l = term.toLowerCase();
             LOWER.put(term, l);
         }
         return l;
     }
 
-    private static Pattern pattern(String term) {
-        Optional<Pattern> p = PATTERNS.get(term);
-        if (p == null) {
-            if (PATTERNS.size() > 256) PATTERNS.clear();
-            try {
-                p = Optional.of(Pattern.compile(term, Pattern.CASE_INSENSITIVE));
-            } catch (PatternSyntaxException e) {
-                p = Optional.empty();
-            }
-            PATTERNS.put(term, p);
+    private static String asciiLiteral(String regex) {
+        for (int i = 0, n = regex.length(); i < n; i++) {
+            char c = regex.charAt(i);
+            if (c > 0x7F) return null;
+            if (".^$*+?()[]{}\\|".indexOf(c) >= 0) return null;
         }
-        return p.orElse(null);
+        return regex.toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static Compiled compile(String term) {
+        Compiled c = PATTERNS.get(term);
+        if (c == null) {
+            if (PATTERNS.size() > 512) PATTERNS.clear();
+            String literal = asciiLiteral(term);
+            if (literal != null) {
+                c = new Compiled(null, literal);
+            } else {
+                try {
+                    c = new Compiled(Pattern.compile(term, Pattern.CASE_INSENSITIVE), null);
+                } catch (PatternSyntaxException e) {
+                    c = INVALID;
+                }
+            }
+            PATTERNS.put(term, c);
+        }
+        return c;
     }
 }
