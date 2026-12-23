@@ -5,8 +5,11 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.AbstractList;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Spliterator;
 import neiaddon.chain.RecipeOrder;
 import neiaddon.event.EventPriority;
 import neiaddon.event.ScreenEvent;
@@ -22,21 +25,21 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
 
 /**
- * NEI's recipe sort buttons: "favorite recipes first" and "craftable first", two buttons with NEI's sprites above JEI's own
- * sort buttons under the recipe window. Favorites first puts the recipes that are a favorite (the heart, see
- * {@link RecipeHearts}) at the top of the shown category. Craftable first puts the recipes JEI says can be filled in from the
- * inventory at the top, then the ones missing the fewest ingredients (JEI's own count). With both on, favorites rank first.
- * Recipes that tie keep the order JEI gave them, so JEI's own sort buttons still work inside each group.
+ * NEI's "favorite recipes first" button: a heart with an up arrow in the tab of JEI's own sort buttons, left of the recipe
+ * window, above JEI's two. It puts the recipes that are a favorite (the heart, see {@link RecipeHearts}) at the top of the
+ * shown category. Recipes that tie keep the order JEI gave them, so JEI's sort buttons (bookmarked first, craftable first;
+ * the second one is NEI's other sorter) still work inside each group.
  *
  * <p>
  * JEI keeps the list of one category in a field of its recipe logic (an {@code IRecipeLayoutList}, rebuilt on every change
  * of category, lookup or sort setting). The field is replaced by a wrapper whose {@code subList} maps positions through the
  * order from {@link RecipeOrder}, and the wrapper is put back whenever JEI built a new list. Only the first
  * {@link #HEAD} recipes of a category are sorted, because reading a recipe's state needs its layout and JEI builds those
- * lazily. When JEI's recipe screen is not shaped like this, the buttons are not shown and one warning goes to the log.
+ * lazily. The button gets its place from JEI itself (see {@link Roomier}). When JEI's recipe screen is not shaped like
+ * this, the button is not shown and one warning goes to the log.
  *
  * <p>
- * Needs Settings > World > Experimental Features. Ported from GTNH NotEnoughItems' recipe options (LGPL-3.0-or-later).
+ * Ported from GTNH NotEnoughItems' recipe options (LGPL-3.0-or-later).
  */
 public final class RecipeSorting {
 
@@ -48,9 +51,8 @@ public final class RecipeSorting {
     private static boolean warnedRead;
     /** What the last sort did: the shown order, for the in-game checks (and the log at debug level). */
     static String lastSort = "";
-    /** Whether the wrapper is over JEI's list right now, and where the button was drawn last (for the in-game checks). */
-    static boolean wrapped;
-    static int buttonX, buttonY;
+    /** Whether the wrapper is over JEI's list right now, and whether JEI's tab has the button's place (for the in-game checks). */
+    static boolean wrapped, seated;
     private static Field logicField;
     private static Field listField;
     private static Method updateLayout;
@@ -128,16 +130,12 @@ public final class RecipeSorting {
     private static final class Sorted implements InvocationHandler {
 
         final Object inner;
-        final boolean favorites;
-        final boolean craftable;
         private int[] order;
         private List<Object> head = List.of();
         private boolean broken;
 
-        Sorted(Object inner, boolean favorites, boolean craftable) {
+        Sorted(Object inner) {
             this.inner = inner;
-            this.favorites = favorites;
-            this.craftable = craftable;
         }
 
         @Override
@@ -202,23 +200,19 @@ public final class RecipeSorting {
             order = new int[0];
             try {
                 int size = sizeOf(subList);
-                if (size < 2) return;
-                boolean useFavorites = favorites && !Favorites.itemIds().isEmpty();
-                if (!useFavorites && !craftable) return;
+                if (size < 2 || Favorites.itemIds().isEmpty()) return;
                 List<?> layouts = new ArrayList<>((List<?>) subList.invoke(inner, range(args, 0, Math.min(size, HEAD))));
                 int n = layouts.size();
                 List<String> ids = new ArrayList<>();
-                boolean[] favorite = useFavorites ? new boolean[n] : null;
-                int[] missing = craftable ? new int[n] : null;
-                for (int i = 0; i < n; i++) {
-                    if (favorite != null) favorite[i] = isFavorite(layouts.get(i), ids);
-                    if (missing != null) missing[i] = missingOf(layouts.get(i));
-                }
+                boolean[] favorite = new boolean[n];
+                for (int i = 0; i < n; i++) favorite[i] = isFavorite(layouts.get(i), ids);
                 lastSort = "";
-                int[] sorted = RecipeOrder.sorted(favorite, missing, n);
+                int[] sorted = RecipeOrder.favoritesFirst(favorite);
                 boolean moved = false;
                 for (int i = 0; i < n && !moved; i++) moved = sorted[i] != i;
-                lastSort = java.util.Arrays.toString(sorted) + " " + ids + (missing != null ? " missing=" + java.util.Arrays.toString(missing) : "");
+                List<String> shown = new ArrayList<>(n);
+                for (int i : sorted) shown.add(i < ids.size() ? ids.get(i) : "?");
+                lastSort = java.util.Arrays.toString(sorted) + " " + shown;
                 if (!moved) return;
                 head = new ArrayList<>(layouts);
                 order = sorted;
@@ -231,41 +225,17 @@ public final class RecipeSorting {
         }
     }
 
-    /**
-     * How many ingredients of a recipe layout the player is missing (JEI's own count: 0 = can be filled in now), or -1 when
-     * JEI cannot tell. JEI keeps this up to date for the layouts it shows; for the others it is refreshed first.
-     */
-    private static int missingOf(Object layoutWithButtons) {
-        try {
-            var player = Minecraft.getInstance().player;
-            if (player == null) return -1;
-            for (Method m : layoutWithButtons.getClass()
-                .getMethods()) {
-                if (m.getName()
-                    .equals("updateTransferButton") && m.getParameterCount() == 2) {
-                    m.setAccessible(true);
-                    m.invoke(layoutWithButtons, player.containerMenu, player);
-                    break;
-                }
-            }
-            Method hint = JeiAreas.method(layoutWithButtons.getClass(), "getMissingCountHint");
-            return hint == null ? -1 : ((Number) hint.invoke(layoutWithButtons)).intValue();
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            return -1;
-        }
-    }
-
     /** Whether a recipe layout (JEI's layout with buttons) is the favorite recipe of one of its results. */
     private static boolean isFavorite(Object layoutWithButtons, List<String> ids) {
         try {
-            Method get = JeiAreas.method(layoutWithButtons.getClass(), "getRecipeLayout");
-            if (get == null) return false;
-            var layout = (mezz.jei.api.gui.IRecipeLayoutDrawable<?>) get.invoke(layoutWithButtons);
+            // JEI 15.20 and 19.25 keep the layout in a record, which names the getter recipeLayout
+            var layout = (mezz.jei.api.gui.IRecipeLayoutDrawable<?>) JeiAreas.invoke(layoutWithButtons, "getRecipeLayout", "recipeLayout");
             RecipeShape shape = RecipeShape.read(layout);
             ids.add(shape.id);
             if (RecipeShape.infoOnly(shape.id)) return false;
-            for (RecipeData.Part part : shape.toData(null).results) {
-                if (Favorites.sameRecipe(shape.id, Favorites.recipeFor(part.itemId()))) return true;
+            for (RecipeShape.Slot result : shape.resultSlots()) {
+                if (Favorites.sameRecipe(shape.id, Favorites.recipeFor(result.chosen()
+                    .id()))) return true;
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             if (!warnedRead) {
@@ -282,33 +252,31 @@ public final class RecipeSorting {
     @SubscribeEvent
     static void onRenderStart(ScreenEvent.Render.Pre event) {
         Screen s = event.getScreen();
-        if (s == null || failed || !s.getClass()
+        if (s == null || !s.getClass()
             .getName()
             .equals(RECIPES_GUI)) return;
+        if (failed) {
+            // no button any more: JEI's tab goes back to its own two
+            try {
+                seat(s, false);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+                // the failure is already in the log
+            }
+            return;
+        }
         try {
+            if (visible(s)) seat(s, true);
             Object logic = logicOf(s);
             Field f = listFieldOf(logic);
             Object cur = f.get(logic);
             if (cur == null) return;
             wrapped = isOurs(cur);
-            boolean fav = visible(s) && AddonConfig.RECIPE_SORT_FAVORITES.get();
-            boolean craft = visible(s) && AddonConfig.RECIPE_SORT_CRAFTABLE.get();
-            boolean want = fav || craft;
-            Object base = cur;
-            if (isOurs(cur)) {
-                Sorted now = (Sorted) Proxy.getInvocationHandler(cur);
-                // a button was switched: build the wrapper again over JEI's own list
-                if (now.favorites == fav && now.craftable == craft && want) return;
-                base = now.inner;
-                f.set(logic, base);
-                wrapped = false;
-            }
-            if (want) {
-                f.set(logic, Proxy.newProxyInstance(f.getType()
-                    .getClassLoader(), new Class<?>[] { f.getType() }, new Sorted(base, fav, craft)));
-                wrapped = true;
-            }
-            if (base != cur || want) refresh(s);
+            boolean want = visible(s) && AddonConfig.RECIPE_SORT_FAVORITES.get();
+            if (isOurs(cur) == want) return;
+            f.set(logic, want ? Proxy.newProxyInstance(f.getType()
+                .getClassLoader(), new Class<?>[] { f.getType() }, new Sorted(cur)) : ((Sorted) Proxy.getInvocationHandler(cur)).inner);
+            wrapped = want;
+            refresh(s);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             fail("list", e);
         }
@@ -328,27 +296,75 @@ public final class RecipeSorting {
         updateLayout.invoke(s);
     }
 
-    // ---------------------------------------------------------------- the buttons
+    // ---------------------------------------------------------------- the button
 
-    private static final int GAP = 2;
-    /** NEI's sprites (sort_favorites.png, sort_craftable.png): 32x32 white-on-clear, drawn at half size on a 16x16 button. */
+    /**
+     * JEI's list of sort buttons with one empty place in front. JEI sizes its tab from {@code size()} and lays the buttons
+     * out with {@code get(i)}, the later place winning, so the tab grows by one button and JEI's two stay at the bottom; it
+     * draws, ticks and clicks them by iterating, which gives each one once. JEI then draws the tab around our button and
+     * keeps its catalyst column and other mods' panels clear of it.
+     */
+    private static final class Roomier extends AbstractList<Object> {
+
+        private final List<Object> own;
+
+        Roomier(List<Object> own) {
+            this.own = own;
+        }
+
+        @Override
+        public int size() {
+            return own.size() + 1;
+        }
+
+        @Override
+        public Object get(int i) {
+            return own.get(Math.max(i - 1, 0));
+        }
+
+        @Override
+        public Iterator<Object> iterator() {
+            return own.iterator();
+        }
+
+        @Override
+        public Spliterator<Object> spliterator() {
+            return own.spliterator();
+        }
+    }
+
+    /** NEI's heart sprite (sort_favorites.png), 32x32 in the gray of JEI's icons, drawn at half size on a 16x16 button. */
     private static final Identifier FAVORITES = Identifier.fromNamespaceAndPath(NeiAddon.MODID, "textures/sort_favorites.png");
-    private static final Identifier CRAFTABLE = Identifier.fromNamespaceAndPath(NeiAddon.MODID, "textures/sort_craftable.png");
 
-    /** Where each button is drawn last (for the click and the in-game checks); craftable sits right above JEI's buttons. */
-    static int favX, favY, craftX, craftY;
+    /** Where the button was drawn last (for the in-game checks). */
+    static int favX, favY;
 
-    /** The place of the lower button: above JEI's sort buttons (the screen's option buttons), or null when not found. */
+    /** Gives JEI's tab its extra place, or takes it back when the button cannot be shown, and returns the tab. */
+    private static Object seat(Screen s, boolean want) throws ReflectiveOperationException {
+        Field f = JeiAreas.cachedField(s.getClass(), "optionButtons");
+        if (f == null) throw new NoSuchFieldException("optionButtons");
+        Object tab = f.get(s);
+        Field list = JeiAreas.cachedField(tab.getClass(), "buttons");
+        if (list == null) throw new NoSuchFieldException("buttons");
+        @SuppressWarnings("unchecked")
+        List<Object> buttons = (List<Object>) list.get(tab);
+        if (buttons instanceof Roomier != want) {
+            list.set(tab, want ? new Roomier(buttons) : ((Roomier) buttons).own);
+            refresh(s);
+        }
+        seated = want;
+        return tab;
+    }
+
+    /** Where the button goes: the top place of JEI's tab. Null when it has none. */
     private static Rect2i place(Screen s) {
         try {
-            Field f = JeiAreas.cachedField(s.getClass(), "optionButtons");
-            if (f == null) return null;
-            Object buttons = f.get(s);
-            if (buttons == null) return null;
-            Rect2i a = JeiAreas.rect(JeiAreas.invoke(buttons, "getArea"));
-            return new Rect2i(a.getX() + (a.getWidth() - B) / 2, a.getY() - B - GAP, B, B);
+            Object tab = seat(s, true);
+            Rect2i a = JeiAreas.rect(JeiAreas.invoke(tab, "getArea"));
+            // JEI's buttons sit 6 pixels inside the tab's left and top edges
+            return new Rect2i(a.getX() + 6, a.getY() + 6, B, B);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            fail("buttons", e);
+            fail("button", e);
             return null;
         }
     }
@@ -366,38 +382,33 @@ public final class RecipeSorting {
         pose.popMatrix();
     }
 
-    private static void drawButton(GuiGraphicsExtractor g, Font font, Identifier texture, int x, int y, boolean on, boolean over, String text, int mx, int my) {
-        // like NEI: a pressed (lit) button when the sort is on, a dim one when it is off
-        NeiSettings.button(g, font, x, y, B, B, "", over ? 2 : on ? 1 : 0);
-        icon(g, texture, x, y);
-        if (over) {
-            List<FormattedCharSequence> tip = List.of(Component.literal(text)
-                .getVisualOrderText());
-            g.setTooltipForNextFrame(font, tip, mx, my);
-        }
-    }
-
     @SubscribeEvent(priority = EventPriority.LOW)
     static void onForeground(ScreenEvent.Render.Foreground event) {
         Screen s = event.getScreen();
         if (!visible(s)) return;
         Rect2i r = place(s);
         if (r == null) return;
-        craftX = r.getX();
-        craftY = r.getY();
         favX = r.getX();
-        favY = r.getY() - B - GAP;
+        favY = r.getY();
         GuiGraphicsExtractor g = event.getGuiGraphics();
         Font font = Minecraft.getInstance().font;
         int mx = event.getMouseX();
         int my = event.getMouseY();
+        boolean on = AddonConfig.RECIPE_SORT_FAVORITES.get();
+        boolean over = inside(mx, my, favX, favY);
         Pose.front(g);
         Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.identity();
         try {
-            drawButton(g, font, FAVORITES, favX, favY, AddonConfig.RECIPE_SORT_FAVORITES.get(), inside(mx, my, favX, favY), Lang.get(AddonConfig.RECIPE_SORT_FAVORITES.get() ? "neiaddon.recipesort.favorites.enabled" : "neiaddon.recipesort.favorites.disabled"), mx, my);
-            drawButton(g, font, CRAFTABLE, craftX, craftY, AddonConfig.RECIPE_SORT_CRAFTABLE.get(), inside(mx, my, craftX, craftY), Lang.get(AddonConfig.RECIPE_SORT_CRAFTABLE.get() ? "neiaddon.recipesort.craftable.enabled" : "neiaddon.recipesort.craftable.disabled"), mx, my);
+            // JEI's own button, pressed while the sort is on like JEI's two below it
+            if (!JeiButtonLook.draw(g, favX, favY, B, on, over)) NeiSettings.button(g, font, favX, favY, B, B, "", over ? 2 : 1);
+            icon(g, FAVORITES, favX, favY);
+            if (over) {
+                List<FormattedCharSequence> tip = List.of(Component.literal(Lang.get(on ? "neiaddon.recipesort.favorites.enabled" : "neiaddon.recipesort.favorites.disabled"))
+                    .getVisualOrderText());
+                g.setTooltipForNextFrame(font, tip, mx, my);
+            }
         } finally {
             pose.popMatrix();
         }
@@ -409,14 +420,10 @@ public final class RecipeSorting {
         if (!visible(s)) return;
         Rect2i r = place(s);
         if (r == null) return;
-        double mx = event.getMouseX();
-        double my = event.getMouseY();
-        var value = inside(mx, my, r.getX(), r.getY() - B - GAP) ? AddonConfig.RECIPE_SORT_FAVORITES
-            : inside(mx, my, r.getX(), r.getY()) ? AddonConfig.RECIPE_SORT_CRAFTABLE : null;
-        if (value == null) return;
+        if (!inside(event.getMouseX(), event.getMouseY(), r.getX(), r.getY())) return;
         if (event.getButton() == 0) {
-            value.set(!value.get());
-            value.save();
+            AddonConfig.RECIPE_SORT_FAVORITES.set(!AddonConfig.RECIPE_SORT_FAVORITES.get());
+            AddonConfig.RECIPE_SORT_FAVORITES.save();
         }
         event.setCanceled(true);
     }

@@ -43,6 +43,11 @@ public final class QuantityField {
         return focused;
     }
 
+    /** For the in-game checks: is the bar on the open screen? */
+    static boolean shown() {
+        return visible(McCompat.screen());
+    }
+
     private static void set(int value) {
         AddonConfig.ITEM_QUANTITY.set(Math.max(0, value));
     }
@@ -79,9 +84,12 @@ public final class QuantityField {
         return s.height - MARGIN - H - (JeiButtons.searchCentered() ? 0 : 2 + H);
     }
 
-    /** Keeps JEI's history band (when on) above the bar, which then sits just above JEI's search box. */
+    /**
+     * Keeps JEI's history band (when on) above the bar, which then sits just above JEI's search box, and above the
+     * craftables panel while that is shown.
+     */
     private static void keepHistory(Screen s) {
-        if (JeiAreas.list() != null) JeiAreas.keepHistoryAbove(s, bottomY(s) - GAP);
+        if (JeiAreas.list() != null) JeiAreas.keepHistoryAbove(s, bottomY(s) - CraftablesPanel.heightAboveBar(s) - GAP);
     }
 
     // after JEI's own handler for this frame (it flushes JEI's pending layout first) and before JEI draws
@@ -94,7 +102,30 @@ public final class QuantityField {
     public static java.util.List<net.minecraft.client.renderer.Rect2i> extraAreas() {
         Screen s = McCompat.screen();
         if (!visible(s)) return java.util.List.of();
-        return java.util.List.of(new net.minecraft.client.renderer.Rect2i(x(s), y(s), width(s), H));
+        // with JEI's history kept above the bar, keepHistory gives the history and the item list their room itself. As an
+        // area the bar would push JEI's own history layout aside, and the move would start from a grid of the wrong shape
+        if (JeiAreas.historyHeight() > 0 && JeiAreas.historyAboveBar()) return java.util.List.of();
+        net.minecraft.client.renderer.Rect2i bar = new net.minecraft.client.renderer.Rect2i(x(s), y(s), width(s), H);
+        give(bar);
+        return java.util.List.of(bar);
+    }
+
+    /** Remembers an area of the bar or the craftables panel that JEI is told about. */
+    static void give(net.minecraft.client.renderer.Rect2i area) {
+        if (wasGiven(area.getX(), area.getY(), area.getWidth(), area.getHeight())) return;
+        if (given.size() >= 16) given.remove(0);
+        given.add(area);
+    }
+
+    /** The places given to JEI lately: JEI can still hold an old one (see {@code JeiAreas.keepHistoryAbove}). */
+    private static final java.util.List<net.minecraft.client.renderer.Rect2i> given = new java.util.ArrayList<>();
+
+    /** Is this an area the bar or the craftables panel gave JEI? */
+    static boolean wasGiven(int x, int y, int width, int height) {
+        for (net.minecraft.client.renderer.Rect2i r : given) {
+            if (r.getX() == x && r.getY() == y && r.getWidth() == width && r.getHeight() == height) return true;
+        }
+        return false;
     }
 
     private static boolean in(double mx, double my, int x, int y, int w, int h) {
