@@ -346,7 +346,6 @@ public final class NeiSettings extends Screen {
         Page recipes = new Page("recipes")
             .toggle("recipe_search_field", AddonConfig.RECIPE_SEARCH)
             .toggle("favorite_recipes_first", AddonConfig.RECIPE_SORT_FAVORITES)
-            .toggle("craftable_recipes_first", AddonConfig.RECIPE_SORT_CRAFTABLE)
             .toggle("scroll_to_pick_favorite_result", AddonConfig.HEART_SCROLL_RESULT)
             .toggle("highlight_present_item", AddonConfig.HIGHLIGHT_PRESENT);
         Page favorites = new Page("favorites")

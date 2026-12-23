@@ -9,7 +9,10 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.BooleanSupplier;
 import mezz.jei.api.gui.IRecipeLayoutDrawable;
 import mezz.jei.api.gui.ingredient.IRecipeSlotDrawable;
 import mezz.jei.api.gui.ingredient.IRecipeSlotView;
@@ -52,12 +55,21 @@ public final class RecipeShape {
         public boolean picked;
         /**
          * An output that drops only with a chance below 100% (the recipe's own chance lines, or EMI's chance): shown with
-         * its recipe, never counted as made. Always false for inputs.
+         * its recipe, never counted as made. Always false for inputs. The answer may not be worked out yet, and a
+         * {@link RecipeShape#copy} shares it.
          */
-        public boolean chanced;
+        private BooleanSupplier chance = CERTAIN;
 
         Slot(List<Alt> alts) {
             this.alts = alts;
+        }
+
+        public boolean chanced() {
+            return chance.getAsBoolean();
+        }
+
+        public void setChanced(boolean chanced) {
+            chance = chanced ? CHANCED : CERTAIN;
         }
 
         public Alt chosen() {
@@ -71,6 +83,32 @@ public final class RecipeShape {
                     .equals(itemId)) return i;
             }
             return -1;
+        }
+    }
+
+    private static final BooleanSupplier CERTAIN = () -> false;
+    private static final BooleanSupplier CHANCED = () -> true;
+
+    /** Chance checks not run yet, oldest first, for {@link #settleWaiting}. */
+    private static final Queue<OnDemand> WAITING = new ConcurrentLinkedQueue<>();
+
+    /** A chance check that runs when its answer is first asked for, or when {@link #settleWaiting} gets to it. */
+    private static final class OnDemand implements BooleanSupplier {
+
+        private BooleanSupplier check;
+        private boolean answer;
+
+        OnDemand(BooleanSupplier check) {
+            this.check = check;
+        }
+
+        @Override
+        public boolean getAsBoolean() {
+            if (check != null) {
+                answer = check.getAsBoolean();
+                check = null;
+            }
+            return answer;
         }
     }
 
@@ -106,7 +144,7 @@ public final class RecipeShape {
             Slot n = new Slot(s.alts);
             n.active = s.active;
             n.picked = s.picked;
-            n.chanced = s.chanced;
+            n.chance = s.chance;
             c.outputs.add(n);
         }
         return c;
@@ -138,10 +176,11 @@ public final class RecipeShape {
             Alt a = slot.chosen();
             // a chanced result is its own part: it never merges with a guaranteed result of the same item ('?' is not
             // in any item id, so the key cannot clash)
-            Acc acc = results.computeIfAbsent(slot.chanced ? "?" + a.id() : a.id(), k -> new Acc(a.stack()));
+            boolean chanced = slot.chanced();
+            Acc acc = results.computeIfAbsent(chanced ? "?" + a.id() : a.id(), k -> new Acc(a.stack()));
             acc.factor += a.count();
             acc.options.add(a.id());
-            acc.chanced = slot.chanced;
+            acc.chanced = chanced;
         }
         if (leadResult != null && results.containsKey(leadResult)) {
             Map<String, Acc> ordered = new LinkedHashMap<>();
@@ -175,6 +214,47 @@ public final class RecipeShape {
         return data;
     }
 
+    /**
+     * One output slot for each result of {@link #toData}, in the recipe's own order ({@link #leadResult} is not applied
+     * here). Only an item that two slots give
+     * needs the chance check here (a chanced one is a result of its own), so a recipe page builds no tooltips for the
+     * rest.
+     */
+    public List<Slot> resultSlots() {
+        Set<String> given = new HashSet<>();
+        Set<String> twice = new HashSet<>();
+        for (Slot slot : outputs) {
+            String id = slot.chosen()
+                .id();
+            if (!given.add(id)) twice.add(id);
+        }
+        Map<String, Slot> results = new LinkedHashMap<>();
+        for (Slot slot : outputs) {
+            String id = slot.chosen()
+                .id();
+            results.put(twice.contains(id) && slot.chanced() ? "?" + id : id, slot);
+        }
+        return new ArrayList<>(results.values());
+    }
+
+    /**
+     * Runs waiting chance checks for about {@code nanos}, at least one of them. A tooltip can read the held keys and a
+     * recipe's layout can be dropped, so they are worked off soon after the recipe is read and not left to the key press
+     * that needs them.
+     */
+    public static void settleWaiting(long nanos) {
+        long start = System.nanoTime();
+        for (OnDemand next = WAITING.poll(); next != null; next = WAITING.poll()) {
+            next.getAsBoolean();
+            if (System.nanoTime() - start >= nanos) return;
+        }
+    }
+
+    /** Drops the waiting list: after a JEI reload the old layouts are gone. */
+    public static void forgetWaiting() {
+        WAITING.clear();
+    }
+
     // ---------------------------------------------------------------- reading a JEI layout
 
     public static RecipeShape read(IRecipeLayoutDrawable<?> layout) {
@@ -192,7 +272,17 @@ public final class RecipeShape {
             List<Alt> alts = altsOf(slot);
             if (alts.isEmpty()) continue;
             Slot s = new Slot(alts);
-            s.chanced = role == RecipeIngredientRole.OUTPUT && chancedSlot(slot);
+            if (role == RecipeIngredientRole.OUTPUT) {
+                // a slot that cycles through items shows another one later, so it is checked now
+                if (slot.getAllIngredients()
+                    .limit(2)
+                    .count() > 1) s.setChanced(chancedSlot(slot));
+                else {
+                    OnDemand check = new OnDemand(() -> chancedSlot(slot));
+                    s.chance = check;
+                    WAITING.add(check);
+                }
+            }
             (role == RecipeIngredientRole.INPUT ? shape.inputs : shape.outputs).add(s);
         }
         return shape;

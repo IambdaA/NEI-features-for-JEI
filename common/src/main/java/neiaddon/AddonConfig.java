@@ -212,14 +212,10 @@ public final class AddonConfig {
         .comment("Show a search field under JEI's recipe screen that filters the recipes shown (NEI recipe search syntax).")
         .define("recipeSearch", true);
 
-    // NEI: the recipe sort buttons (favorites first, craftable first)
+    // NEI: the recipe sort button "favorite recipes first" (JEI has its own "craftable first")
     public static final ConfigSpec.BooleanValue RECIPE_SORT_FAVORITES = B
         .comment("Show the favorite recipes first in JEI's recipe screen (NEI recipe sort button).")
         .define("recipeSortFavorites", true);
-
-    public static final ConfigSpec.BooleanValue RECIPE_SORT_CRAFTABLE = B
-        .comment("Show the recipes you can fill in now first in JEI's recipe screen, then the ones missing the fewest ingredients (NEI recipe sort button).")
-        .define("recipeSortCraftable", true);
 
     // NEI: inventory.itemzoom.*
     public static final ConfigSpec.BooleanValue ZOOM_ENABLED = B

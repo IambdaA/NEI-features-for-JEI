@@ -4,7 +4,7 @@ An unofficial port of features from [GTNH NotEnoughItems](https://github.com/GTN
 [Just Enough Items](https://github.com/mezz/JustEnoughItems), for **Minecraft 1.21.1 on NeoForge and on Fabric**.
 Builds for 1.20.1, 26.1.2, 26.2, 26.3 and 26.4 are on the same CurseForge page. Not affiliated with the NotEnoughItems authors.
 
-**Download:** [CurseForge](https://www.curseforge.com/minecraft/mc-mods/nei-features-for-jei) · **Bugs and ideas:**
+**Download:** [![CurseForge downloads](https://cf.way2muchnoise.eu/1759425.svg)](https://www.curseforge.com/minecraft/mc-mods/nei-features-for-jei) · **Bugs and ideas:**
 [issue tracker](../../issues)
 
 ## Requirements
@@ -48,7 +48,7 @@ Ported from [GTNH NotEnoughItems](https://github.com/GTNewHorizons/NotEnoughItem
 - JEI's item list: subsets (S button), collapsible item groups, English-name search (Item Untranslator), copy an
   item's name, tags or id
 - Item zoom (Shift+Z), craftables panel (off by default), highlight tips HUD, item info pages, data dumps
-- NEI's options screen and many of its settings (a few defaults differ from NEI's, see BUILDING.md)
+- NEI's options screen and many of its settings (a few defaults differ from NEI's)
 
 ### Added by this mod
 
@@ -420,8 +420,6 @@ Ctrl + Alt + scroll step. Type a number, click + / -, or scroll over it (Shift: 
   own item list), and the Item Untranslator works in EMI's search.
 
 </details>
-
-Technical notes for each feature are in [BUILDING.md](BUILDING.md).
 
 ## Tested with
 

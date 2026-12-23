@@ -18,6 +18,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import neiaddon.event.EventPriority;
+import neiaddon.event.ClientTickEvent;
 import neiaddon.event.SubscribeEvent;
 import neiaddon.event.ScreenEvent;
 
@@ -157,21 +158,27 @@ public final class RecipeHearts {
             this.view = view;
             this.shape = view.shape();
             RecipeLookup.register(shape);
-            RecipeData data = shape.toData(null);
-            for (RecipeData.Part part : data.results) resultIds.add(part.itemId());
+            List<RecipeShape.Slot> results = shape.resultSlots();
+            for (RecipeShape.Slot result : results) resultIds.add(result.chosen()
+                .id());
             // the default: the first result that is not chanced (a chanced one may not drop), else the first; the result
             // this recipe is the favorite of (EMI's default counts) wins over it
-            selected = 0;
-            for (int i = 0; i < data.results.size(); i++) {
-                if (!data.results.get(i).chanced) {
-                    selected = i;
+            int favorite = -1;
+            for (int i = 0; i < resultIds.size(); i++) {
+                if (Favorites.sameRecipe(shape.id, Favorites.recipeFor(resultIds.get(i)))) {
+                    favorite = i;
                     break;
                 }
             }
-            for (int i = 0; i < resultIds.size(); i++) {
-                if (Favorites.sameRecipe(shape.id, Favorites.recipeFor(resultIds.get(i)))) {
-                    selected = i;
-                    break;
+            selected = Math.max(0, favorite);
+            // only a choice between results needs the chance check
+            if (favorite < 0 && results.size() > 1) {
+                for (int i = 0; i < results.size(); i++) {
+                    if (!results.get(i)
+                        .chanced()) {
+                        selected = i;
+                        break;
+                    }
                 }
             }
             hintsInjected = injectHints && view instanceof JeiRecipeView jei && injectHints(jei.layout());
@@ -441,6 +448,12 @@ public final class RecipeHearts {
     private static Map<String, Long> presentHave;
     private static Object presentMenu;
     private static long presentAt;
+
+    /** The chance checks that recipe reads left waiting, worked off while no key a tooltip could react to is held. */
+    @SubscribeEvent
+    static void onClientTick(ClientTickEvent.Post event) {
+        if (!McCompat.shift() && !McCompat.ctrl() && !McCompat.alt()) RecipeShape.settleWaiting(1_000_000L);
+    }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     static void onRenderPresent(ScreenEvent.Render.Post event) {

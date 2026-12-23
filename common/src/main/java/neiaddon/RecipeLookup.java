@@ -60,6 +60,7 @@ public final class RecipeLookup {
         cache.clear();
         missing.clear();
         targets.clear();
+        RecipeShape.forgetWaiting();
     }
 
     /**

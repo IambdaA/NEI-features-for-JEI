@@ -61,6 +61,11 @@ public final class CalcKeys {
     public static final KeyMapping HEAL = unbound("key.neiaddon.heal");
     public static final KeyMapping CREATIVE = unbound("key.neiaddon.toggle_creative");
 
+    /** For the in-game checks: a test driver cannot ask the key itself by name on a remapped game. */
+    static boolean addUnbound() {
+        return ADD.isUnbound();
+    }
+
     /**
      * The key that adds or removes a bookmark over the panel: ours, or JEI's own bookmark key while ours is unbound
      * (FTB Continuum 2 ships "Add Bookmark" unbound in its default options, which left no way to remove a bookmark).
