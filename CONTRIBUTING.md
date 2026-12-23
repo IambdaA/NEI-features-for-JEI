@@ -46,17 +46,14 @@ translation is fine and can be finished later.
 
 ### Checking a translation
 
-- Without building anything: put the file in a resource pack, at `assets/neiaddon/lang/<your code>.json`, load the
-  pack in game and switch to your language. Changes show after `F3 + T`.
-- With the source: `./gradlew neiChecks` runs `LangCheck`, which fails on broken JSON, a key that English doesn't
-  have (a typo or a renamed key) or a `%` mark that doesn't fit the English line. It also prints how many lines of each
-  language are translated.
+You don't need to build anything: put the file in a resource pack, at `assets/neiaddon/lang/<your code>.json`, load the
+pack in game and switch to your language. Changes show after `F3 + T`.
 
-When the English text changes, new keys show up in `en_us.json`. Comparing your file with it (or the count that
-`LangCheck` prints) shows what is left to translate.
+When the English text changes, new keys show up in `en_us.json`. Comparing your file with it shows what is left to
+translate.
 
 ## Code
 
-See `BUILDING.md` for how to build and test. Text a player can read goes in `en_us.json` and is looked up in code with
-`Lang.get("neiaddon....")` (or `Lang.text` for a chat component); `LangCheck` fails the build on English written
-straight into the code. Please keep changes small and say what you tested in game.
+The README says how to build. Text a player can read goes in `en_us.json` and is looked up in code with
+`Lang.get("neiaddon....")` (or `Lang.text` for a chat component), never written straight into the code. Please keep
+changes small and say what you tested in game.

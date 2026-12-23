@@ -1,6 +1,6 @@
 package neiaddon.chain;
 
-/** The order of a recipe list after the sort buttons (plain Java, so a check can reach it). */
+/** The order of a recipe list after the sort button (plain Java, so a check can reach it). */
 public final class RecipeOrder {
 
     private RecipeOrder() {}
@@ -19,34 +19,6 @@ public final class RecipeOrder {
             if (!favorite[i]) order[next++] = i;
         }
         return order;
-    }
-
-    /** {@link #sorted(boolean[], int[], int)} for the size of whichever array is given (0 when both are null). */
-    public static int[] sorted(boolean[] favorite, int[] missing) {
-        return sorted(favorite, missing, favorite != null ? favorite.length : missing != null ? missing.length : 0);
-    }
-
-    /**
-     * Both of NEI's sorters in one stable sort. {@code favorite} (null = favorites first is off): the favorite recipes go
-     * first. {@code missing} (null = craftable first is off): the recipes with the fewest missing ingredients go first,
-     * 0 meaning craftable now, a negative number meaning unknown (after every known count). Favorites rank above
-     * craftability; recipes that tie keep the order the list had. {@code result[shown] = source index}.
-     */
-    public static int[] sorted(boolean[] favorite, int[] missing, int size) {
-        Integer[] idx = new Integer[size];
-        for (int i = 0; i < size; i++) idx[i] = i;
-        java.util.Arrays.sort(idx, (a, b) -> {
-            if (favorite != null && favorite[a] != favorite[b]) return favorite[a] ? -1 : 1;
-            if (missing != null) {
-                int ma = missing[a] < 0 ? Integer.MAX_VALUE : missing[a];
-                int mb = missing[b] < 0 ? Integer.MAX_VALUE : missing[b];
-                if (ma != mb) return Integer.compare(ma, mb);
-            }
-            return 0;
-        });
-        int[] out = new int[size];
-        for (int i = 0; i < size; i++) out[i] = idx[i];
-        return out;
     }
 
     /**
