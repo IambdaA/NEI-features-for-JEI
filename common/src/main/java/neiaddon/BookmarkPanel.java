@@ -187,7 +187,9 @@ public final class BookmarkPanel {
         }
         List<Rect2i> found = ScreenAreas.widgets(screen);
         ScreenAreas.log(screen, fromJei, found);
-        keepClear.addAll(found);
+        for (Rect2i r : found) {
+            keepClear.add(r);
+        }
         // JEI's own overlays (the lookup history at the bottom, the item list on a narrow screen) are never covered either
         for (Rect2i jei : new Rect2i[] { JeiAreas.history(), JeiAreas.list() }) {
             if (jei != null && jei.getWidth() > 0 && jei.getHeight() > 0) keepClear.add(jei);

@@ -35,6 +35,7 @@ public final class JeiButtons {
 
     private static boolean failed;
     private static Field historyOverlayField;
+    private static boolean noHistory;
 
     private JeiButtons() {}
 
@@ -560,11 +561,18 @@ public final class JeiButtons {
      * unreadable). Includes the button row below it.
      */
     public static int historyBand() {
-        if (failed || Calculator.runtime == null) return 0;
+        if (failed || noHistory || Calculator.runtime == null) return 0;
         try {
-            if (!Boolean.TRUE.equals(configValue(clientConfig(), "lookupHistoryEnabled", "isLookupHistoryEnabled"))) return 0;
             Object overlay = Calculator.runtime.getBookmarkOverlay();
-            if (historyOverlayField == null) historyOverlayField = JeiAreas.field(overlay.getClass(), "lookupHistoryOverlay");
+            if (historyOverlayField == null) {
+                try {
+                    historyOverlayField = JeiAreas.field(overlay.getClass(), "lookupHistoryOverlay");
+                } catch (NoSuchFieldException e) {
+                    noHistory = true; // JEI before 15.59 on 1.20.1 has no lookup history: nothing to make room for
+                    return 0;
+                }
+            }
+            if (!Boolean.TRUE.equals(configValue(clientConfig(), "lookupHistoryEnabled", "isLookupHistoryEnabled"))) return 0;
             Object history = historyOverlayField.get(overlay);
             if (!Boolean.TRUE.equals(JeiAreas.invoke(history, "isDisplayedOnThisSide", "isOnSide"))) return 0;
             int height = ((Number) JeiAreas.invoke(history, "getDisplayHeight")).intValue();

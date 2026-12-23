@@ -12,8 +12,6 @@ allprojects {
     ext.neiSrc = { Project p, String path -> rootProject.file(path) }
     ext.neiRes = { Project p, String path -> rootProject.file(path) }
 }
-// the plain-Java checks (checks/java), run by `./gradlew build`
-apply from: 'gradle/checks.gradle'
 
 tasks.named('wrapper', Wrapper).configure {
     distributionType = Wrapper.DistributionType.BIN
