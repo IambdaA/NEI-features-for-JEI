@@ -144,7 +144,7 @@ public final class GtChance {
             }
             // all lookups worked: only now change the slots
             for (int i = 0; i < outputs.size(); i++) {
-                if (r.flags().get(i) != null) outputs.get(i).chanced = r.flags().get(i);
+                if (r.flags().get(i) != null) outputs.get(i).setChanced(r.flags().get(i));
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             if (WARNED.compareAndSet(false, true)) {

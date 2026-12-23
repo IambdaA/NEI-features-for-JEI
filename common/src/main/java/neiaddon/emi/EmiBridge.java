@@ -1010,7 +1010,7 @@ public final class EmiBridge implements EmiCompat.Hooks {
         RecipeShape shape = RecipeShape.of(id, inputs, outputs);
         // every output list above is non-empty, so shape.outputs lines up with chanced
         for (int i = 0; i < shape.outputs.size() && i < chanced.size(); i++) {
-            shape.outputs.get(i).chanced = chanced.get(i);
+            shape.outputs.get(i).setChanced(chanced.get(i));
         }
         return shape;
     }

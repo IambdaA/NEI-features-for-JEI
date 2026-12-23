@@ -31,6 +31,8 @@ import neiaddon.platform.ClientPlatform;
  * its grid just leaves out the slots under the buttons, as NEI's item list does. When another mod's button or panel is in the
  * way, the buttons stay in FTB's corner.</li>
  * </ul>
+ * FTB Library has two sidebar layouts. With the 1.20.1 one the widget is taken off the screen and drawn and clicked from
+ * here, shifted; with 2101 (1.21.1) it stays on the screen and {@link FtbGrid} lays it out at the new place.
  */
 public final class FtbSidebar {
 
@@ -90,13 +92,14 @@ public final class FtbSidebar {
             addCondition = button.getMethod("addVisibilityCondition", BooleanSupplier.class);
             isVisible = button.getMethod("isActuallyVisible");
             getId = group.getMethod("getId");
-            groupCtor = group.getConstructor(Class.forName("net.minecraft.resources.ResourceLocation"), int.class);
+            // the class itself, not its name: on Fabric the game's classes have other names at run time
+            groupCtor = group.getConstructor(net.minecraft.resources.ResourceLocation.class, int.class);
             resolved = true;
             return true;
         } catch (ReflectiveOperationException e) {
-            // FTB Library 2101.x (1.21.1) has another sidebar layout; the tweaks are for the 1.20.1 one. Not a fault.
+            // a sidebar layout the tweaks don't know: FTB's buttons stay where FTB puts them. A warning, so the checks see it
             failed = true;
-            NeiAddon.LOGGER.info("FTB sidebar tweaks are not used with this FTB Library version ({})", e.toString());
+            NeiAddon.LOGGER.warn("FTB sidebar tweaks are not used with this FTB Library version ({})", e.toString());
             return false;
         } catch (RuntimeException | LinkageError e) {
             fail("lookup", e);
@@ -262,13 +265,13 @@ public final class FtbSidebar {
         // never on another mod's buttons or panels there (Curios, Trinkets, Apothic Attributes, ...): then the buttons stay in the corner
         Rect2i spot = new Rect2i(x, y, area.getWidth(), area.getHeight());
         for (Rect2i r : ScreenAreas.widgets(s)) {
-            if (!sameAs(r, area) && overlaps(r, spot)) {
+            if (!own(r, area, spot) && overlaps(r, spot)) {
                 why = "widget in the way " + r.getX() + "," + r.getY() + " " + r.getWidth() + "x" + r.getHeight();
                 return false;
             }
         }
         for (Rect2i r : JeiAreas.exclusions(s)) {
-            if (r.getWidth() <= s.width / 2 && r.getHeight() <= s.height * 3 / 4 && !sameAs(r, area) && overlaps(r, spot)) {
+            if (r.getWidth() <= s.width / 2 && r.getHeight() <= s.height * 3 / 4 && !own(r, area, spot) && overlaps(r, spot)) {
                 why = "jei area in the way " + r.getX() + "," + r.getY() + " " + r.getWidth() + "x" + r.getHeight();
                 return false;
             }
@@ -277,6 +280,11 @@ public final class FtbSidebar {
         dy = y - area.getY();
         why = "moved by " + dx + "," + dy;
         return true;
+    }
+
+    /** Is this rectangle FTB's own block, which is not in its own way? */
+    private static boolean own(Rect2i r, Rect2i area, Rect2i spot) {
+        return sameAs(r, area);
     }
 
     private static boolean sameAs(Rect2i a, Rect2i b) {
@@ -294,7 +302,7 @@ public final class FtbSidebar {
         return a == null ? null : new Rect2i(a.getX() + dx, a.getY() + dy, a.getWidth(), a.getHeight());
     }
 
-    /** Is this area FTB's own (registered with JEI at FTB's corner) and no longer where the buttons are? */
+    /** Is this area FTB's own block, which the panel does not give way to (its slots under it stay empty instead)? */
     static boolean leftBehind(Rect2i r) {
         if (!moved) return false;
         Rect2i a = drawn();

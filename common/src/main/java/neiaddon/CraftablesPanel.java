@@ -386,9 +386,26 @@ public final class CraftablesPanel {
         return new Rect2i(x, y, w, h);
     }
 
+    /** The panel's top edge, or -1 when it is not shown. */
+    static int top(Screen s) {
+        Rect2i r = rect(s);
+        return r == null ? -1 : r.getY();
+    }
+
     public static List<Rect2i> extraAreas() {
         Rect2i r = rect(McCompat.screen());
-        return r == null ? List.of() : List.of(r);
+        if (r == null) return List.of();
+        // like the quantity bar: with JEI's history kept above the panel, the item list already ends above both. As an
+        // area the panel would push the history out to the side of the item list
+        if (JeiAreas.historyHeight() > 0 && JeiAreas.historyAboveBar()) return List.of();
+        QuantityField.give(r);
+        return List.of(r);
+    }
+
+    /** The room the panel takes above the quantity bar, 0 when it is not shown. */
+    static int heightAboveBar(Screen s) {
+        Rect2i r = rect(s);
+        return r == null ? 0 : r.getHeight() + GAP_ABOVE_BAR;
     }
 
     /** The middle of the first cell on the open screen, or -1 (for the in-game tests: Rect2i's getters are obfuscated in 1.20.1). */

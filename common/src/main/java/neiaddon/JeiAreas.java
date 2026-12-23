@@ -586,6 +586,7 @@ public final class JeiAreas {
     // ---------------------------------------------------------------- the history band above the quantity bar
 
     private static boolean failedMove, movedOnce, noRoom;
+    private static int movedTo;
     private static List<Integer> noRoomKey;
 
     /**
@@ -596,12 +597,51 @@ public final class JeiAreas {
         return movedOnce && !failedMove && !failedWanted && !noRoom;
     }
 
+    /** For the in-game checks: the history grid on the item list side, or null. */
+    private static Rect2i historyGrid() throws ReflectiveOperationException {
+        Object history = Calculator.runtime == null ? null : listHistory(Calculator.runtime.getIngredientListOverlay());
+        return history == null ? null : rect(invoke(history, "getArea"));
+    }
+
+    /**
+     * For the in-game checks: is the history under the item list, in its column, and above the craftables panel (or the
+     * quantity bar when the panel is not shown)? Logs where everything is when it is not.
+     */
+    static boolean historyUnderList() throws ReflectiveOperationException {
+        Screen s = McCompat.screen();
+        Rect2i list = list();
+        Rect2i grid = historyGrid();
+        if (s == null || list == null || grid == null) return false;
+        int panel = CraftablesPanel.top(s);
+        int floor = panel >= 0 ? panel : QuantityField.y(s);
+        boolean under = grid.getX() >= list.getX() - 8 && grid.getX() + grid.getWidth() <= list.getX() + list.getWidth() + 8
+            && grid.getY() >= list.getY() + list.getHeight() - 1 && grid.getY() + grid.getHeight() <= floor;
+        if (!under) NeiAddon.LOGGER.info("history {},{} {}x{}, item list {},{} {}x{}, floor {}", grid.getX(), grid.getY(),
+            grid.getWidth(), grid.getHeight(), list.getX(), list.getY(), list.getWidth(), list.getHeight(), floor);
+        return under;
+    }
+
+    private static int notedHistoryTop = -1;
+
+    /** For the in-game checks: remembers where the history is, for {@link #historyTopAsNoted}. */
+    static void noteHistoryTop() throws ReflectiveOperationException {
+        Rect2i grid = historyGrid();
+        notedHistoryTop = grid == null ? -1 : grid.getY();
+    }
+
+    static boolean historyTopAsNoted() throws ReflectiveOperationException {
+        Rect2i grid = historyGrid();
+        boolean same = grid != null && grid.getY() == notedHistoryTop;
+        if (!same) NeiAddon.LOGGER.info("history top {}, noted {}", grid == null ? -1 : grid.getY(), notedHistoryTop);
+        return same;
+    }
+
     /**
      * Keeps JEI's lookup history band on the item list side above {@code bottom} (the quantity bar's top less a gap).
      * JEI puts the band just above its search row and lays it out again whenever the screen, the areas kept free or its
      * settings change, so this runs every frame and only acts when the band's grid reaches below {@code bottom}: the band
      * and the item list then get new bounds through JEI's own {@code updateBounds}, the band just above {@code bottom}
-     * with the same size and columns, the item list ending above it. JEI 15.59 insets the band 6 from the column's edges
+     * in the same column and as high, the item list ending above it. JEI 15.59 insets the band 6 from the column's edges
      * and JEI 15.74 does not, so both are tried and the one that leaves the grid where it was is kept. Anything unexpected
      * puts JEI's own layout back and switches this off (one logged warning); a screen where the item list would lose all
      * its room keeps JEI's layout.
@@ -629,11 +669,18 @@ public final class JeiAreas {
             List<Integer> key = List.of(System.identityHashCode(screen), gui.getScreenWidth(), gui.getScreenHeight(), left, bottom, height);
             noRoom = key.equals(noRoomKey);
             if (noRoom) return;
+            if (movedOnce && bottom > movedTo) {
+                // there is more room below than at the last move (the craftables panel shrank or went): from JEI's layout
+                movedTo = bottom;
+                relayout(overlay);
+                return;
+            }
             Rect2i grid = rect(invoke(history, "getArea"));
             if (grid.getWidth() <= 0 || grid.getHeight() <= 0) return;
             if (grid.getY() + grid.getHeight() <= bottom) {
                 // already above the bar (moved before, or JEI put it there)
                 movedOnce = true;
+                movedTo = bottom;
                 return;
             }
 
@@ -643,6 +690,9 @@ public final class JeiAreas {
             Field excluded = cachedField(contents.getClass(), "guiExclusionAreas");
             Object exclusions = excluded == null ? null : excluded.get(contents);
             if (exclusions == null) exclusions = Set.of();
+            // the quantity bar and the craftables panel must not push the history aside. JEI can still hold the place where
+            // one waited before the first move: the band then came out beside it and the move failed (JEI 19.70 on Fabric)
+            exclusions = withoutOwnAreas((Set<?>) exclusions);
             Method historyBounds = boundsMethod(history.getClass());
             Method listBounds = boundsMethod(contents.getClass());
             java.lang.reflect.Constructor<?> area = historyBounds.getParameterTypes()[0].getConstructor(int.class, int.class, int.class, int.class);
@@ -655,38 +705,72 @@ public final class JeiAreas {
                 return;
             }
             // { inset from the column's edges, gap left above the band for the item list }: JEI 15.59, then JEI 15.74
+            Rect2i column = rect(invoke(contents, "getBackgroundArea"));
+            int[] chosen = null;
+            int off = 9; // how far the chosen grid's right edge is from the item list's
+            String tried = "";
             for (int[] layout : new int[][] { { 6, 4 }, { 0, 0 } }) {
                 historyBounds.invoke(history, area.newInstance(left + layout[0], top, width - 2 * layout[0], height), exclusions, null);
                 Rect2i moved = rect(invoke(history, "getArea"));
-                if (moved.getX() != grid.getX() || moved.getWidth() != grid.getWidth() || moved.getHeight() != grid.getHeight()) continue;
-                if (method(history.getClass(), "updateLayout") != null) invoke(history, "updateLayout");
-                Object anchor = method(contents.getClass(), "getPageAnchorElement") != null ? invoke(contents, "getPageAnchorElement") : null;
-                listBounds.invoke(contents, area.newInstance(left, 0, width, top - layout[1]), exclusions, null);
-                Method keepAnchor = withParameters(contents.getClass(), "updateLayoutKeepingPageAnchorVisible", 1);
-                if (anchor != null && keepAnchor != null) {
-                    keepAnchor.invoke(contents, anchor);
-                } else {
-                    Method relayout = withParameters(contents.getClass(), "updateLayout", 1);
-                    if (relayout == null) throw new NoSuchMethodException("updateLayout(boolean)");
-                    relayout.invoke(contents, false);
+                tried += " " + moved.getX() + "," + moved.getY() + " " + moved.getWidth() + "x" + moved.getHeight();
+                // wider or higher is fine: JEI had laid the band out around something, and at its new place it has the room
+                if (moved.getWidth() < grid.getWidth() || moved.getHeight() < grid.getHeight()) continue;
+                // where JEI had it: this is the inset this JEI uses
+                if (moved.getX() == grid.getX() && moved.getHeight() == grid.getHeight()) {
+                    chosen = layout;
+                    break;
                 }
-                if (method(contents.getClass(), "hasRoom") != null && !Boolean.TRUE.equals(invoke(contents, "hasRoom"))) {
-                    // the item list would have no room left on this screen: JEI's own layout, the bar above the band
-                    noRoomKey = key;
-                    noRoom = true;
-                    relayout(overlay);
-                    return;
+                // JEI had it beside something: the item list's column says where it belongs
+                int d = Math.abs(moved.getX() + moved.getWidth() - column.getX() - column.getWidth());
+                if (d < off) {
+                    off = d;
+                    chosen = layout;
                 }
-                movedOnce = true;
+            }
+            if (chosen == null) {
+                throw new IllegalStateException("the history grid at " + grid.getX() + "," + grid.getY() + " " + grid.getWidth() + "x"
+                    + grid.getHeight() + " does not fit the column when moved (tried top " + top + ", height " + height + ", got" + tried + ")");
+            }
+            int[] layout = chosen;
+            historyBounds.invoke(history, area.newInstance(left + layout[0], top, width - 2 * layout[0], height), exclusions, null);
+            if (method(history.getClass(), "updateLayout") != null) invoke(history, "updateLayout");
+            Object anchor = method(contents.getClass(), "getPageAnchorElement") != null ? invoke(contents, "getPageAnchorElement") : null;
+            listBounds.invoke(contents, area.newInstance(left, 0, width, top - layout[1]), exclusions, null);
+            Method keepAnchor = withParameters(contents.getClass(), "updateLayoutKeepingPageAnchorVisible", 1);
+            if (anchor != null && keepAnchor != null) {
+                keepAnchor.invoke(contents, anchor);
+            } else {
+                // no anchor: a search that matches nothing, or a JEI without anchors (newer JEI has no updateLayout(boolean))
+                Method first = withParameters(contents.getClass(), "updateLayoutToFirstPage", 0);
+                Method relayout = withParameters(contents.getClass(), "updateLayout", 1);
+                if (first != null) first.invoke(contents);
+                else if (relayout != null) relayout.invoke(contents, false);
+                else throw new NoSuchMethodException("updateLayout(boolean)");
+            }
+            if (method(contents.getClass(), "hasRoom") != null && !Boolean.TRUE.equals(invoke(contents, "hasRoom"))) {
+                // the item list would have no room left on this screen: JEI's own layout, the bar above the band
+                noRoomKey = key;
+                noRoom = true;
+                relayout(overlay);
                 return;
             }
-            throw new IllegalStateException("the history grid at " + grid.getX() + "," + grid.getY() + " " + grid.getWidth() + "x" + grid.getHeight()
-                + " changes size or column when moved");
+            movedOnce = true;
+            movedTo = bottom;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             fail("keepHistoryAbove", e);
             failedMove = true;
             relayout(overlay);
         }
+    }
+
+    /** JEI's exclusion areas without the addon's quantity bar and craftables panel, at any place JEI noted them. */
+    private static Set<Object> withoutOwnAreas(Set<?> areas) throws ReflectiveOperationException {
+        Set<Object> kept = new java.util.LinkedHashSet<>();
+        for (Object area : areas) {
+            Rect2i r = rect(area);
+            if (!QuantityField.wasGiven(r.getX(), r.getY(), r.getWidth(), r.getHeight())) kept.add(area);
+        }
+        return kept;
     }
 
     /** {@code updateBounds(area, exclusion areas, mouse point)} on this class. */
