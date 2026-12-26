@@ -57,7 +57,14 @@ final class HeldItemDelete {
         // the areas as they are now: a tab opened a moment ago must already count
         JeiAreas.forgetExclusions();
         if (!active(s, event.getMouseX(), event.getMouseY())) return;
-        AbstractContainerMenu menu = menuOf(s);
+        if (deleteHeld(s, menuOf(s), button)) event.setCanceled(true);
+    }
+
+    /**
+     * Deletes the item on the cursor (left) or takes one off it (right) the way JEI's cheat mode does; false when the server
+     * did not take it. The cursor keeps the item in the creative screen (the game's own delete slot does the same).
+     */
+    static boolean deleteHeld(Screen s, AbstractContainerMenu menu, int button) {
         ItemStack held = menu.getCarried();
         boolean done;
         if (s instanceof CreativeModeInventoryScreen) {
@@ -68,11 +75,11 @@ final class HeldItemDelete {
         } else {
             done = JeiGive.deleteHeld(held);
         }
-        if (!done) return;
+        if (!done) return false;
         // what the server will do anyway, shown right away
         if (button == 1 && held.getCount() > 1) held.shrink(1);
         else menu.setCarried(ItemStack.EMPTY);
-        event.setCanceled(true);
+        return true;
     }
 
     /** True while the delete prompt is what the mouse position shows (set every frame before JEI draws its tooltips). */

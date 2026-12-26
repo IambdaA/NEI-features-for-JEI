@@ -85,8 +85,8 @@ public final class AddonConfig {
         .define("subsets", true);
 
     public static final ConfigSpec.IntValue SUBSETS_POSITION = B
-        .comment("Where the Subsets button is: 0 Bottom (the S button next to N, default), 1 Top (an Item Subsets button at the top centre of the screen, when the window leaves room above it; otherwise the S button).")
-        .defineInRange("subsetsPosition", 0, 0, 1);
+        .comment("Where the Subsets button is: 0 Bottom (the S button next to N), 1 Top (an Item Subsets button at the top centre of the screen, default, when the window leaves room above it; otherwise the S button).")
+        .defineInRange("subsetsPosition", 1, 0, 1);
 
     public static final ConfigSpec.BooleanValue HEART_SCROLL_RESULT = B
         .comment("Mouse wheel over a recipe's heart picks which result to favorite. Off: the heart uses the first result, and Shift+F over a result slot favorites that result.")
@@ -162,6 +162,14 @@ public final class AddonConfig {
         .comment("Slide bookmarks to their new place when the panel rearranges (NEI's REI style animation).")
         .define("bookmarkAnimation", false);
 
+    public static final ConfigSpec.BooleanValue BM_APPEAR_ANIMATION = B
+        .comment("Animate bookmarks popping in when they appear in the panel.")
+        .define("bookmarkAppearAnimation", true);
+
+    public static final ConfigSpec.BooleanValue BM_GROUP_MISSING = B
+        .comment("Show missing items when holding Shift over a plain bookmark group or the top bar.")
+        .define("bookmarkGroupMissingItems", true);
+
     public static final ConfigSpec.BooleanValue SHOW_HOTKEYS = B
         .comment("List the keys that work on an item in its tooltip while Alt is held (NEI showHotkeys).")
         .define("showHotkeys", true);
@@ -185,6 +193,18 @@ public final class AddonConfig {
     public static final ConfigSpec.BooleanValue UTIL_GAMEMODE = B
         .comment("Utility mode: the game mode button.")
         .define("utilityGamemode", true);
+    public static final ConfigSpec.BooleanValue UTIL_DELETE = B
+        .comment("Utility mode: the delete mode button.")
+        .define("utilityDelete", true);
+    public static final ConfigSpec.BooleanValue UTIL_MAGNET = B
+        .comment("Utility mode: the magnet mode button.")
+        .define("utilityMagnet", true);
+    public static final ConfigSpec.BooleanValue UTIL_ENCHANT = B
+        .comment("Utility mode: the enchanting menu button.")
+        .define("utilityEnchant", false);
+    public static final ConfigSpec.BooleanValue UTIL_POTION = B
+        .comment("Utility mode: the potion menu button.")
+        .define("utilityPotion", false);
     public static final ConfigSpec.BooleanValue GM_CREATIVE = B
         .comment("The game mode button cycles to creative.")
         .define("gamemodeCreative", true);

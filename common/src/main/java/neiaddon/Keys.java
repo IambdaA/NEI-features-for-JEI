@@ -34,6 +34,7 @@ public final class Keys {
     public static final int F = InputConstants.KEY_F;
     public static final int G = InputConstants.KEY_G;
     public static final int L = InputConstants.KEY_L;
+    public static final int P = InputConstants.KEY_P;
     public static final int R = InputConstants.KEY_R;
     public static final int S = InputConstants.KEY_S;
     public static final int T = InputConstants.KEY_T;

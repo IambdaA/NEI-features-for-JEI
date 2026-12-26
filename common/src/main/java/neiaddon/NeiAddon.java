@@ -32,7 +32,7 @@ public final class NeiAddon {
         HandlerErrors.install();
         for (Class<?> handlers : new Class<?>[] { Ae2Search.class, AutoCraft.class, BookmarkPanel.class, CalcKeys.class, ChainHighlight.class, ColorPickerScreen.class,
             ConfigButton.class, CraftablesPanel.class, HotkeyTips.class, ItemZoom.class, JeiBookmarks.class, JeiGive.class, IngredientDirectory.class, Subsets.class, ListHiding.class, StorageCounts.class, CollapsibleItems.class, NtmFluids.class, ReleaseGuard.class, HeldItemDelete.class, JeiPlusPlusNote.class, ReleaseNote.class, KeyDefaults.class, NeiSettings.class,
-            QuantityField.class, RecipeFilter.class, RecipeSorting.class, RecipeHearts.class, RecipePreview.class, ShareClient.class, TreeRecipes.class, TreeShot.class, UtilityBar.class, HandlerErrors.class }) {
+            QuantityField.class, RecipeFilter.class, RecipeSorting.class, RecipeHearts.class, RecipePreview.class, ShareClient.class, TreeRecipes.class, TreeShot.class, UtilityBar.class, UtilityEnchantScreen.class, UtilityPotionScreen.class, HandlerErrors.class }) {
             Bus.register(handlers);
         }
         // #47: the groups file and the subsets folder exist from the first start, with examples

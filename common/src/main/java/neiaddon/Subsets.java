@@ -574,6 +574,25 @@ public final class Subsets {
         return !cols.isEmpty();
     }
 
+    static boolean contains(double mx, double my) {
+        return colAt(mx, my) != null;
+    }
+
+    private static int topClearance(Screen s, int x, int w) {
+        int top = 2;
+        for (net.minecraft.client.renderer.Rect2i r : ScreenAreas.widgets(s)) {
+            if (r.getY() < 120 && r.getHeight() < s.height / 2 && r.getX() < x + w && x < r.getX() + r.getWidth()) {
+                top = Math.max(top, r.getY() + r.getHeight() + 2);
+            }
+        }
+        for (net.minecraft.client.renderer.Rect2i r : JeiAreas.exclusions(s)) {
+            if (r.getY() < 120 && r.getHeight() < s.height / 2 && r.getX() < x + w && x < r.getX() + r.getWidth()) {
+                top = Math.max(top, r.getY() + r.getHeight() + 2);
+            }
+        }
+        return top;
+    }
+
     static void close() {
         cols.clear();
         hoverCol = null;
@@ -610,9 +629,12 @@ public final class Subsets {
         }
         if (root == null || root.kids.isEmpty()) return;
         Font font = Minecraft.getInstance().font;
-        Col c = size(font, root, s.height, down ? s.height - edge : edge);
+        int colX = Math.max(2, left);
+        int topMin = down ? edge : topClearance(s, colX, 120);
+        int space = down ? s.height - edge : Math.max(ROW, edge - topMin);
+        Col c = size(font, root, s.height, space);
         c.x = Math.max(2, Math.min(left, s.width - c.w - 2));
-        c.y = down ? edge : edge - c.h;
+        c.y = down ? edge : Math.max(topMin, edge - c.h);
         rightSide = left < s.width / 2;
         cols.add(c);
         owner = s;
@@ -636,15 +658,19 @@ public final class Subsets {
 
     private static Col childColumn(Screen s, Col parent, int index, Tag tag) {
         Font font = Minecraft.getInstance().font;
-        Col c = size(font, tag, s.height, s.height);
+        int estW = Math.max(TAB_WIDTH_MIN, 120);
         int rowY = parent.y + (index - parent.scroll) * ROW;
         int rx = parent.x + parent.w;
-        int lx = parent.x - c.w;
+        int lx = parent.x - estW;
+        int topMin = downward ? 2 : topClearance(s, rightSide && rx + estW <= s.width ? rx : Math.max(0, lx), estW);
+        Col c = size(font, tag, s.height, Math.max(ROW, s.height - topMin));
+        rx = parent.x + parent.w;
+        lx = parent.x - c.w;
         boolean rightFits = rx + c.w <= s.width;
         boolean leftFits = lx >= 0;
         if (rightSide) c.x = rightFits ? rx : leftFits ? lx : Math.max(0, s.width - c.w);
         else c.x = leftFits ? lx : rightFits ? rx : 0;
-        c.y = Math.max(0, Math.min(rowY, s.height - c.h));
+        c.y = Math.max(topMin, Math.min(rowY, s.height - c.h));
         return c;
     }
 
@@ -728,7 +754,14 @@ public final class Subsets {
         else entryClick(c.tag.entries.get(index - c.tag.kids.size()), button);
     }
 
+    private static void setFilter(String text) {
+        if (Calculator.runtime != null) {
+            Calculator.runtime.getIngredientFilter().setFilterText(text);
+        }
+    }
+
     private static void tagClick(Tag t, int button) {
+        ConfigButton.clickSound();
         long now = System.currentTimeMillis();
         if (button == 1) {
             hide(keys(t));
@@ -738,9 +771,8 @@ public final class Subsets {
             String text = null;
             if (t.kind == MOD && t.ns != null) text = "@" + t.ns;
             else if (t.kind == TAB) text = "\"%" + t.name.replace("\"", "") + "\"";
-            if (text != null && Calculator.runtime != null) {
-                Calculator.runtime.getIngredientFilter()
-                    .setFilterText(text);
+            if (text != null) {
+                setFilter(text);
                 close();
             }
             return;
@@ -756,6 +788,7 @@ public final class Subsets {
     }
 
     private static void entryClick(ListHiding.Entry e, int button) {
+        ConfigButton.clickSound();
         if (McCompat.ctrl()) {
             if (BookmarkPanel.canGive() && e.ingredient() instanceof ItemStack s) {
                 JeiGive.give(s.copy(), button == 0 ? Math.max(1, s.getMaxStackSize()) : 1);
@@ -764,9 +797,8 @@ public final class Subsets {
         }
         if (button == 0 && McCompat.shift()) {
             String name = nameOf(e);
-            if (name != null && Calculator.runtime != null) {
-                Calculator.runtime.getIngredientFilter()
-                    .setFilterText(name);
+            if (name != null) {
+                setFilter(name);
                 close();
             }
             return;
