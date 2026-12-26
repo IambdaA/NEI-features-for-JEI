@@ -146,7 +146,7 @@ public final class HeldItemDelete {
             .getGuiScaledHeight() / mc.getWindow()
                 .getScreenHeight();
         try {
-            return active(s, mx, my);
+            return active(s, mx, my) || (Subsets.contains(mx, my) && !Subsets.isDrawingTooltip());
         } catch (RuntimeException e) {
             return false;
         }

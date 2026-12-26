@@ -135,6 +135,7 @@ public final class ItemZoom {
      * its carrier stack. With "overlays only" just JEI's item list counts for those, not recipe slots.
      */
     private static ItemStack zoomed(Screen s) {
+        if (Subsets.hovered()) return ItemStack.EMPTY;
         boolean overlaysOnly = AddonConfig.ZOOM_OVERLAYS_ONLY.get();
         ItemStack stack = CalcKeys.hoveredStack(s, overlaysOnly);
         if (!stack.isEmpty() || !Calculator.available()) return stack;

@@ -114,6 +114,8 @@ public final class Subsets {
 
     private static Tag root;
     private static Object builtFor;
+    private static int builtEmiVersion = -1;
+    private static boolean drawingTooltip;
     private static Set<String> allKeys = Set.of();
 
     private static Tag child(Tag parent, String name) {
@@ -598,8 +600,16 @@ public final class Subsets {
         return colAt(mx, my) != null;
     }
 
+    static boolean hovered() {
+        return open() && colAt(lastMx, lastMy) != null;
+    }
+
+    static boolean isDrawingTooltip() {
+        return drawingTooltip;
+    }
+
     private static int topClearance(Screen s, int x, int w) {
-        int top = 2;
+        int top = Math.max(2, UtilityBar.bottomUnder(x, w));
         net.minecraft.client.renderer.Rect2i ftb = FtbSidebar.topLeftArea();
         if (ftb != null && ftb.getX() < x + w && x < ftb.getX() + ftb.getWidth()) {
             top = Math.max(top, ftb.getY() + ftb.getHeight() + 2);
@@ -643,9 +653,11 @@ public final class Subsets {
             return;
         }
         if (Calculator.runtime == null) return;
-        if (root == null || builtFor != Calculator.runtime) {
+        boolean emiStale = EmiCompat.installed() && builtEmiVersion != EmiSubsetHiding.baseVersion();
+        if (root == null || builtFor != Calculator.runtime || emiStale) {
             try {
                 build();
+                builtEmiVersion = EmiSubsetHiding.baseVersion();
             } catch (RuntimeException | LinkageError ex) {
                 NeiAddon.LOGGER.warn("Could not build the subsets tree", ex);
                 return;
@@ -891,12 +903,22 @@ public final class Subsets {
         Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.identity();
-        pose.translateZ(400f);
+        pose.translateZ(450f);
+        Font font = Minecraft.getInstance().font;
         try {
-            Font font = Minecraft.getInstance().font;
             for (Col c : cols) drawColumn(g, font, c);
+            g.flush();
+        } finally {
+            pose.popMatrix();
+        }
+        pose.pushMatrix();
+        pose.identity();
+        pose.translateZ(350f);
+        drawingTooltip = true;
+        try {
             drawTooltip(g, font);
         } finally {
+            drawingTooltip = false;
             pose.popMatrix();
         }
     }

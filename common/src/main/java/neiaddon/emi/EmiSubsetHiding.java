@@ -35,11 +35,17 @@ public final class EmiSubsetHiding {
     private static List<EmiStack> written;
     private static Set<String> hidden = Set.of();
     private static Function<ItemStack, String> keyOf;
+    private static int baseVersion;
     private static boolean dirty;
     /** The key of each stack of {@link #base} ("" for a stack that is not an item), cleared when base changes. */
     private static final Map<EmiStack, String> keys = new IdentityHashMap<>();
 
     private EmiSubsetHiding() {}
+
+    /** Increments whenever EMI replaces its base filtered stack list (reloads / blacklist updates). */
+    public static int baseVersion() {
+        return baseVersion;
+    }
 
     /** Did a change to EMI's list fail in this session (the hiding is off for good)? */
     public static boolean failed() {
@@ -97,6 +103,7 @@ public final class EmiSubsetHiding {
                 written = null;
                 if (cur != base) {
                     base = cur;
+                    baseVersion++;
                     keys.clear();
                     dirty = true;
                 }

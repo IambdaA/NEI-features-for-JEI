@@ -1,19 +1,19 @@
 package neiaddon;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.effect.MobEffect;
-import net.minecraft.world.effect.MobEffectCategory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import neiaddon.event.EventPriority;
@@ -21,9 +21,10 @@ import neiaddon.event.ScreenEvent;
 import neiaddon.event.SubscribeEvent;
 
 /**
- * GTNH NEI-style Potion container panel: Favourite Potions row at top, Duration box + Level selector + clickable
- * potion preview slot on the left, scrollable effect list on the right (parchment-tan / pink-magenta when selected),
- * and classic 3x9 + 1x9 player inventory below.
+ * GTNH NEI-style Potion container panel ({@code GuiPotionCreator}): Favourite Potions row at top, typable M:SS
+ * Duration box + Level I-IV selector + clickable potion preview slot on the left, 3-state scrollable effect list
+ * on the right (pink = selected, tan = active on potion, dark brown / green text = inactive), and 3x9 + 1x9 player
+ * inventory below. Each effect keeps its own duration and amplifier; left-click selects/adds, right-click removes.
  */
 public final class UtilityPotionScreen extends Screen {
 
@@ -38,9 +39,7 @@ public final class UtilityPotionScreen extends Screen {
     private static final int INV_X = 7;
     private static final int INV_Y = 124;
     private static final int HOTBAR_Y = 182;
-    private static final int[] DURATIONS_TICKS = { 600, 1200, 3600, 9600, 18000 };
-    private static final String[] DURATIONS_LABEL = { "0:30", "1:00", "3:00", "8:00", "15:00" };
-    private static final String[] TYPE_KEYS = { "neiaddon.potion_screen.type_normal", "neiaddon.potion_screen.type_splash", "neiaddon.potion_screen.type_lingering" };
+    private static final int DEFAULT_DURATION = 1200;
     private static final String[] TYPE_ITEMS = { "minecraft:potion", "minecraft:splash_potion", "minecraft:lingering_potion" };
 
     /** Made when needed: on 26.x an item has no components before a world is loaded, and this class is first used on the title screen. */
@@ -48,19 +47,24 @@ public final class UtilityPotionScreen extends Screen {
         return new ItemStack(type == 1 ? Items.SPLASH_POTION : type == 2 ? Items.LINGERING_POTION : Items.POTION);
     }
 
-    private record SavedPotion(Set<ResourceLocation> effects, int level, int durationIdx, int typeIdx) {}
+    private record EffectSpec(int durationTicks, int amplifier) {}
+
+    private record SavedPotion(Map<ResourceLocation, EffectSpec> effects, int typeIdx) {}
 
     private static final SavedPotion[] FAVOURITES = new SavedPotion[9];
 
     private final Screen parent;
-    private final Set<ResourceLocation> selected = new LinkedHashSet<>();
-    private int level = 1;
-    private int durationIdx = 1;
+    private final Map<ResourceLocation, EffectSpec> activeEffects = new LinkedHashMap<>();
+    private int selectedRow = -1;
+    private int amplifier;
+    private String durationDigits = "100";
+    private String durationBase = "100";
+    private boolean durationFocused;
     private int typeIdx;
     private int scroll;
     private List<Entry> entries = List.of();
 
-    private record Entry(ResourceLocation id, String name, MobEffect effect, boolean harmful) {}
+    private record Entry(ResourceLocation id, String name, MobEffect effect) {}
 
     private UtilityPotionScreen(Screen parent) {
         super(Lang.text("neiaddon.potion_screen.title"));
@@ -78,15 +82,100 @@ public final class UtilityPotionScreen extends Screen {
             ResourceLocation id = BuiltInRegistries.MOB_EFFECT.getKey(effect);
             if (id == null) continue;
             String name = Lang.get("effect." + id.getNamespace() + "." + id.getPath());
-            out.add(new Entry(id, name, effect, effect.getCategory() == MobEffectCategory.HARMFUL));
+            out.add(new Entry(id, name, effect));
         }
         this.entries = out;
     }
 
+    private static String ticksToDigits(int ticks) {
+        int totalSec = Math.max(1, ticks / 20);
+        int min = Math.min(60, totalSec / 60);
+        int sec = totalSec % 60;
+        return (min > 0 ? Integer.toString(min) : "") + (sec < 10 ? "0" + sec : Integer.toString(sec));
+    }
+
+    private static String formatTicks(int ticks) {
+        int totalSec = Math.max(0, ticks / 20);
+        int min = totalSec / 60;
+        int sec = totalSec % 60;
+        return min + ":" + (sec < 10 ? "0" + sec : Integer.toString(sec));
+    }
+
+    private static int parseDigitsToTicks(String digits) {
+        if (digits == null || digits.isEmpty()) return -1;
+        try {
+            int i = Integer.parseInt(digits);
+            int min = i / 100;
+            int sec = i % 100;
+            int ticks = (min * 60 + sec) * 20;
+            if (i > 1 && ticks < Short.MAX_VALUE && min <= 60 && sec < 60) return ticks;
+            return -1;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    private void selectRow(int row) {
+        if (row < 0 || row >= entries.size()) {
+            deselect();
+            return;
+        }
+        selectedRow = row;
+        EffectSpec existing = activeEffects.get(entries.get(row).id());
+        if (existing == null) existing = new EffectSpec(DEFAULT_DURATION, 0);
+        durationDigits = ticksToDigits(existing.durationTicks());
+        durationBase = durationDigits;
+        amplifier = Math.max(0, Math.min(3, existing.amplifier()));
+    }
+
+    private void deselect() {
+        selectedRow = -1;
+        durationFocused = false;
+        durationDigits = "100";
+        durationBase = "100";
+        amplifier = 0;
+    }
+
+    private void applySelectedEffect() {
+        if (selectedRow < 0 || selectedRow >= entries.size()) return;
+        int ticks = parseDigitsToTicks(durationDigits);
+        if (ticks < 0) ticks = DEFAULT_DURATION;
+        activeEffects.put(entries.get(selectedRow).id(), new EffectSpec(ticks, amplifier));
+    }
+
+    private void commitDuration() {
+        if (!durationFocused) return;
+        durationFocused = false;
+        if (parseDigitsToTicks(durationDigits) < 0) {
+            durationDigits = durationBase;
+        } else {
+            durationBase = durationDigits;
+            applySelectedEffect();
+        }
+    }
+
+    private static ItemStack buildPotionStack(Map<ResourceLocation, EffectSpec> effects, int type) {
+        ItemStack stack = typeStack(type);
+        if (effects.isEmpty()) return stack;
+        CompoundTag tag = stack.getOrCreateTag();
+        ListTag list = new ListTag();
+        for (Map.Entry<ResourceLocation, EffectSpec> me : effects.entrySet()) {
+            MobEffect eff = BuiltInRegistries.MOB_EFFECT.get(me.getKey());
+            if (eff == null) continue;
+            EffectSpec spec = me.getValue();
+            CompoundTag entry = new CompoundTag();
+            entry.putInt("Id", BuiltInRegistries.MOB_EFFECT.getId(eff));
+            entry.putByte("Amplifier", (byte) Math.max(0, spec.amplifier()));
+            entry.putInt("Duration", Math.max(20, spec.durationTicks()));
+            list.add(entry);
+        }
+        tag.put("CustomPotionEffects", list);
+        return stack;
+    }
+
     private void give() {
-        if (selected.isEmpty()) return;
-        int amp = Math.max(0, level - 1);
-        int dur = DURATIONS_TICKS[durationIdx];
+        commitDuration();
+        if (activeEffects.isEmpty()) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null && mc.player.isCreative() && mc.gameMode != null) {
             int empty = -1;
@@ -97,32 +186,32 @@ public final class UtilityPotionScreen extends Screen {
                 }
             }
             if (empty >= 0) {
-                ItemStack stack = typeStack(typeIdx);
-                CompoundTag tag = stack.getOrCreateTag();
-                ListTag list = new ListTag();
-                for (ResourceLocation id : selected) {
-                    MobEffect eff = BuiltInRegistries.MOB_EFFECT.get(id);
-                    if (eff == null) continue;
-                    CompoundTag entry = new CompoundTag();
-                    entry.putInt("Id", BuiltInRegistries.MOB_EFFECT.getId(eff));
-                    entry.putByte("Amplifier", (byte) amp);
-                    entry.putInt("Duration", dur);
-                    list.add(entry);
-                }
-                tag.put("CustomPotionEffects", list);
+                ItemStack stack = buildPotionStack(activeEffects, typeIdx);
                 int menuSlot = empty < 9 ? 36 + empty : empty;
                 mc.gameMode.handleCreativeModeItemAdd(stack, menuSlot);
                 mc.player.getInventory().setItem(empty, stack);
                 return;
             }
+        } else if (mc.player != null && mc.getSingleplayerServer() != null && UtilityEnchantScreen.hasCheatPerm(mc)) {
+            ItemStack stack = buildPotionStack(activeEffects, typeIdx);
+            java.util.UUID uuid = mc.player.getUUID();
+            var server = mc.getSingleplayerServer();
+            server.execute(() -> {
+                var sp = server.getPlayerList().getPlayer(uuid);
+                if (sp == null) return;
+                sp.getInventory().add(stack.copy());
+                sp.inventoryMenu.broadcastChanges();
+            });
+            return;
         }
         StringBuilder sb = new StringBuilder();
         boolean first = true;
-        for (ResourceLocation id : selected) {
+        for (Map.Entry<ResourceLocation, EffectSpec> me : activeEffects.entrySet()) {
             if (!first) sb.append(',');
             first = false;
-            int num = BuiltInRegistries.MOB_EFFECT.getId(BuiltInRegistries.MOB_EFFECT.get(id));
-            sb.append("{Id:").append(num).append(",Amplifier:").append(amp).append(",Duration:").append(dur).append('}');
+            EffectSpec spec = me.getValue();
+            int num = BuiltInRegistries.MOB_EFFECT.getId(BuiltInRegistries.MOB_EFFECT.get(me.getKey()));
+            sb.append("{Id:").append(num).append(",Amplifier:").append(spec.amplifier()).append(",Duration:").append(spec.durationTicks()).append('}');
         }
         String cmd = "give @s " + TYPE_ITEMS[typeIdx] + "{CustomPotionEffects:[" + sb + "]} 1";
         UtilityCommands.run(cmd);
@@ -153,42 +242,48 @@ public final class UtilityPotionScreen extends Screen {
 
         String favLabel = Lang.get("neiaddon.potion_screen.favourites");
         g.drawString(font, favLabel, ox + (PANEL_W - font.width(favLabel)) / 2, oy + 5, 0xFF404040, false);
+        ItemStack hoveredStack = ItemStack.EMPTY;
         for (int i = 0; i < 9; i++) {
             int sx = ox + INV_X + i * 18;
             int sy = oy + 15;
             UtilityEnchantScreen.drawSlot(g, sx, sy, false);
             if (FAVOURITES[i] != null) {
-                FluidStacks.item(g, typeStack(FAVOURITES[i].typeIdx()), sx + 1, sy + 1);
+                ItemStack fav = buildPotionStack(FAVOURITES[i].effects(), FAVOURITES[i].typeIdx());
+                FluidStacks.item(g, fav, sx + 1, sy + 1);
+                if (mouseX >= sx && mouseX < sx + 18 && mouseY >= sy && mouseY < sy + 18) hoveredStack = fav;
             }
         }
 
         String durLabel = Lang.get("neiaddon.potion_screen.duration_label");
         g.drawString(font, durLabel, ox + 10 + (44 - font.width(durLabel)) / 2, oy + 40, 0xFF404040, false);
         int dx = ox + 12, dy = oy + 50, dw = 40, dh = 13;
-        g.fill(dx, dy, dx + dw, dy + dh, 0xFF555555);
+        g.fill(dx, dy, dx + dw, dy + dh, durationFocused ? 0xFFA0A0A0 : 0xFF555555);
         g.fill(dx + 1, dy + 1, dx + dw - 1, dy + dh - 1, 0xFF000000);
-        String durVal = DURATIONS_LABEL[durationIdx];
-        g.drawString(font, durVal, dx + (dw - font.width(durVal)) / 2, dy + 3, 0xFFFFFFFF, false);
+        String s = durationDigits;
+        String secStr = s.substring(Math.max(0, s.length() - 2));
+        String minStr = s.length() < 3 ? "" : s.substring(0, s.length() - 2);
+        int dColor = durationFocused ? 0xFFCCCCCC : 0xFF909090;
+        int colonX = dx + dw / 2;
+        g.drawString(font, ":", colonX - font.width(":") / 2, dy + 3, dColor, false);
+        g.drawString(font, minStr, colonX - 2 - font.width(minStr), dy + 3, dColor, false);
+        g.drawString(font, secStr, dx + dw - 3 - font.width(secStr), dy + 3, dColor, false);
 
         String lvlLabel = Lang.get("neiaddon.enchant_screen.level_label");
         g.drawString(font, lvlLabel, ox + 10 + (44 - font.width(lvlLabel)) / 2, oy + 67, 0xFF404040, false);
         int byLvl = oy + 77;
-        boolean canDec = level > 1, canInc = level < 4;
+        boolean hasSel = selectedRow >= 0;
+        boolean canDec = hasSel && amplifier > 0;
+        boolean canInc = hasSel && amplifier < 3;
         BookmarkPanel.button(g, font, ox + 10, byLvl, 12, 12, "<", canDec && mouseX >= ox + 10 && mouseX < ox + 22 && mouseY >= byLvl && mouseY < byLvl + 12, canDec);
-        String rom = UtilityEnchantScreen.roman(level);
+        String rom = UtilityEnchantScreen.roman(amplifier + 1);
         g.drawString(font, rom, ox + 32 - font.width(rom) / 2, byLvl + 2, 0xFF404040, false);
         BookmarkPanel.button(g, font, ox + 42, byLvl, 12, 12, ">", canInc && mouseX >= ox + 42 && mouseX < ox + 54 && mouseY >= byLvl && mouseY < byLvl + 12, canInc);
 
         int psx = ox + 23, psy = oy + 92;
         UtilityEnchantScreen.drawSlot(g, psx, psy, false);
-        FluidStacks.item(g, typeStack(typeIdx), psx + 1, psy + 1);
-        if (mouseX >= psx && mouseX < psx + 18 && mouseY >= psy && mouseY < psy + 18) {
-            g.renderTooltip(font, List.of(
-                Lang.text("neiaddon.potion_screen.give").getVisualOrderText(),
-                Lang.text(TYPE_KEYS[typeIdx]).getVisualOrderText(),
-                Lang.text("neiaddon.potion_screen.cycle_type").getVisualOrderText()
-            ), mouseX, mouseY);
-        }
+        ItemStack preview = buildPotionStack(activeEffects, typeIdx);
+        FluidStacks.item(g, preview, psx + 1, psy + 1);
+        boolean hoverPreview = mouseX >= psx && mouseX < psx + 18 && mouseY >= psy && mouseY < psy + 18;
 
         int lx = ox + LIST_X, ly = oy + LIST_Y;
         g.fill(lx, ly, lx + LIST_W, ly + LIST_H, 0xFF000000);
@@ -202,20 +297,22 @@ public final class UtilityPotionScreen extends Screen {
                 int y = ly + 1 + i * ROW_H - scroll;
                 if (y + ROW_H <= ly + 1 || y >= ly + LIST_H - 1) continue;
                 Entry e = entries.get(i);
-                boolean on = selected.contains(e.id());
-                boolean hover = mouseX >= lx + 1 && mouseX < lx + 1 + rowW && mouseY >= y && mouseY < y + ROW_H
-                    && mouseY >= ly + 1 && mouseY < ly + LIST_H - 1;
+                EffectSpec spec = activeEffects.get(e.id());
+                boolean isSel = selectedRow == i;
+                int shade = isSel ? 2 : spec == null ? 1 : 0;
                 int rx = lx + 1;
-                int bg = on ? 0xFFC97CC2 : hover ? 0xFFA99473 : 0xFF5A4E3C;
-                int topBevel = on ? 0xFFE6A5E0 : hover ? 0xFFD6C3A3 : 0xFF756750;
-                int botBevel = on ? 0xFF7B4376 : hover ? 0xFF6B593F : 0xFF3B3226;
+                int bg = shade == 2 ? 0xFFC97CC2 : shade == 0 ? 0xFFA99473 : 0xFF5A4E3C;
+                int topBevel = shade == 2 ? 0xFFE6A5E0 : shade == 0 ? 0xFFD6C3A3 : 0xFF756750;
+                int botBevel = shade == 2 ? 0xFF7B4376 : shade == 0 ? 0xFF6B593F : 0xFF3B3226;
                 g.fill(rx, y, rx + rowW, y + ROW_H, bg);
                 g.fill(rx, y, rx + rowW, y + 1, topBevel);
                 g.fill(rx, y + ROW_H - 1, rx + rowW, y + ROW_H, botBevel);
                 g.blit(rx + 2, y + 2, 0, 16, 16, Minecraft.getInstance().getMobEffectTextures().get(e.effect()));
-                String nameLine = on && level > 1 ? e.name() + " " + rom : e.name();
-                int nameColor = on ? 0xFFFFFF55 : 0xFF40AA10;
-                boolean nameShadow = true;
+                int rowAmp = spec != null ? spec.amplifier() : 0;
+                int rowDur = spec != null ? spec.durationTicks() : DEFAULT_DURATION;
+                String nameLine = rowAmp > 0 ? e.name() + " " + UtilityEnchantScreen.roman(rowAmp + 1) : e.name();
+                int nameColor = shade == 2 ? 0xFFFFFF80 : shade == 0 ? 0xFF685E4A : 0xFF407F10;
+                boolean nameShadow = shade == 2;
                 int tw = font.width(nameLine);
                 float maxW = rowW - 22f;
                 if (tw > maxW && tw > 0) {
@@ -229,7 +326,8 @@ public final class UtilityPotionScreen extends Screen {
                 } else {
                     g.drawString(font, nameLine, rx + 20, y + 2, nameColor, nameShadow);
                 }
-                g.drawString(font, durVal, rx + 20, y + 11, on ? 0xFFEEEEEE : e.harmful() ? 0xFFCCCCCC : 0xFFDDDDDD, true);
+                int durColor = shade == 2 ? 0xFFCCCCCC : shade == 0 ? 0xFFA0A0A0 : 0xFF808080;
+                g.drawString(font, formatTicks(rowDur), rx + 20, y + 11, durColor, true);
             }
         } finally {
             g.disableScissor();
@@ -248,10 +346,11 @@ public final class UtilityPotionScreen extends Screen {
                 int sy = oy + INV_Y + r * 18;
                 UtilityEnchantScreen.drawSlot(g, sx, sy, false);
                 if (mc.player != null) {
-                    ItemStack s = mc.player.getInventory().getItem(9 + r * 9 + c);
-                    if (!s.isEmpty()) {
-                        FluidStacks.item(g, s, sx + 1, sy + 1);
-                        g.renderItemDecorations(font, s, sx + 1, sy + 1, null);
+                    ItemStack st = mc.player.getInventory().getItem(9 + r * 9 + c);
+                    if (!st.isEmpty()) {
+                        FluidStacks.item(g, st, sx + 1, sy + 1);
+                        g.renderItemDecorations(font, st, sx + 1, sy + 1, null);
+                        if (mouseX >= sx && mouseX < sx + 18 && mouseY >= sy && mouseY < sy + 18) hoveredStack = st;
                     }
                 }
             }
@@ -261,12 +360,23 @@ public final class UtilityPotionScreen extends Screen {
             int sy = oy + HOTBAR_Y;
             UtilityEnchantScreen.drawSlot(g, sx, sy, false);
             if (mc.player != null) {
-                ItemStack s = mc.player.getInventory().getItem(c);
-                if (!s.isEmpty()) {
-                    FluidStacks.item(g, s, sx + 1, sy + 1);
-                    g.renderItemDecorations(font, s, sx + 1, sy + 1, null);
+                ItemStack st = mc.player.getInventory().getItem(c);
+                if (!st.isEmpty()) {
+                    FluidStacks.item(g, st, sx + 1, sy + 1);
+                    g.renderItemDecorations(font, st, sx + 1, sy + 1, null);
+                    if (mouseX >= sx && mouseX < sx + 18 && mouseY >= sy && mouseY < sy + 18) hoveredStack = st;
                 }
             }
+        }
+        if (hoverPreview) {
+            List<Component> lines = new ArrayList<>(Screen.getTooltipFromItem(mc, preview));
+            lines.add(Lang.text("neiaddon.potion_screen.give").withStyle(net.minecraft.ChatFormatting.GRAY));
+            lines.add(Lang.text("neiaddon.potion_screen.cycle_type").withStyle(net.minecraft.ChatFormatting.DARK_GRAY));
+            List<net.minecraft.util.FormattedCharSequence> seq = new ArrayList<>(lines.size());
+            for (Component line : lines) seq.add(line.getVisualOrderText());
+            g.renderTooltip(font, seq, mouseX, mouseY);
+        } else {
+            UtilityEnchantScreen.drawItemTooltip(g, font, hoveredStack, mouseX, mouseY);
         }
     }
 
@@ -284,6 +394,9 @@ public final class UtilityPotionScreen extends Screen {
         int oy = s.py();
         event.setCanceled(true);
 
+        boolean inDur = mx >= ox + 12 && mx < ox + 52 && my >= oy + 50 && my < oy + 63;
+        if (!inDur && s.durationFocused) s.commitDuration();
+
         if (my >= oy + 15 && my < oy + 33 && mx >= ox + INV_X && mx < ox + INV_X + 9 * 18) {
             int idx = (int) ((mx - (ox + INV_X)) / 18);
             if (idx >= 0 && idx < 9) {
@@ -291,36 +404,40 @@ public final class UtilityPotionScreen extends Screen {
                 if (event.getButton() == 1) {
                     FAVOURITES[idx] = null;
                 } else if (FAVOURITES[idx] != null) {
-                    s.selected.clear();
-                    s.selected.addAll(FAVOURITES[idx].effects());
-                    s.level = FAVOURITES[idx].level();
-                    s.durationIdx = FAVOURITES[idx].durationIdx();
+                    s.activeEffects.clear();
+                    s.activeEffects.putAll(FAVOURITES[idx].effects());
                     s.typeIdx = FAVOURITES[idx].typeIdx();
-                } else if (!s.selected.isEmpty()) {
-                    FAVOURITES[idx] = new SavedPotion(new LinkedHashSet<>(s.selected), s.level, s.durationIdx, s.typeIdx);
+                    s.selectFirstActive();
+                } else if (!s.activeEffects.isEmpty()) {
+                    FAVOURITES[idx] = new SavedPotion(new LinkedHashMap<>(s.activeEffects), s.typeIdx);
                 }
             }
             return;
         }
 
-        if (mx >= ox + 12 && mx < ox + 52 && my >= oy + 50 && my < oy + 63) {
-            ConfigButton.clickSound();
-            s.durationIdx = (s.durationIdx + 1) % DURATIONS_TICKS.length;
+        if (inDur) {
+            if (s.selectedRow >= 0) {
+                ConfigButton.clickSound();
+                if (!s.durationFocused) {
+                    s.durationBase = s.durationDigits;
+                    s.durationFocused = true;
+                }
+            }
             return;
         }
 
         int byLvl = oy + 77;
-        if (my >= byLvl && my < byLvl + 12) {
-            if (mx >= ox + 10 && mx < ox + 22) {
+        if (my >= byLvl && my < byLvl + 12 && s.selectedRow >= 0) {
+            if (mx >= ox + 10 && mx < ox + 22 && s.amplifier > 0) {
                 ConfigButton.clickSound();
-                s.level = Math.max(1, s.level - 1);
+                s.amplifier--;
+                s.applySelectedEffect();
                 return;
             }
-            if (mx >= ox + 42 && mx < ox + 54) {
-                if (s.level < 4) {
-                    ConfigButton.clickSound();
-                    s.level++;
-                }
+            if (mx >= ox + 42 && mx < ox + 54 && s.amplifier < 3) {
+                ConfigButton.clickSound();
+                s.amplifier++;
+                s.applySelectedEffect();
                 return;
             }
         }
@@ -328,7 +445,7 @@ public final class UtilityPotionScreen extends Screen {
         if (mx >= ox + 23 && mx < ox + 41 && my >= oy + 92 && my < oy + 110) {
             ConfigButton.clickSound();
             if (event.getButton() == 1) {
-                s.typeIdx = (s.typeIdx + 1) % TYPE_KEYS.length;
+                s.typeIdx = (s.typeIdx + 1) % TYPE_ITEMS.length;
             } else {
                 s.give();
             }
@@ -342,10 +459,76 @@ public final class UtilityPotionScreen extends Screen {
             int idx = (int) ((my - ly + s.scroll) / ROW_H);
             if (idx >= 0 && idx < s.entries.size()) {
                 ConfigButton.clickSound();
-                ResourceLocation id = s.entries.get(idx).id();
-                if (!s.selected.remove(id)) s.selected.add(id);
+                if (event.getButton() == 1) {
+                    s.activeEffects.remove(s.entries.get(idx).id());
+                    if (s.selectedRow == idx) s.deselect();
+                } else {
+                    s.selectRow(idx);
+                    s.applySelectedEffect();
+                }
+            }
+            return;
+        }
+
+        // Clicking an existing potion in player inventory loads its type and per-effect durations/levels
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) return;
+        int clickedSlot = -1;
+        for (int r = 0; r < 3 && clickedSlot < 0; r++) {
+            for (int c = 0; c < 9; c++) {
+                int sx = ox + INV_X + c * 18;
+                int sy = oy + INV_Y + r * 18;
+                if (mx >= sx && mx < sx + 18 && my >= sy && my < sy + 18) {
+                    clickedSlot = 9 + r * 9 + c;
+                    break;
+                }
             }
         }
+        if (clickedSlot < 0) {
+            for (int c = 0; c < 9; c++) {
+                int sx = ox + INV_X + c * 18;
+                int sy = oy + HOTBAR_Y;
+                if (mx >= sx && mx < sx + 18 && my >= sy && my < sy + 18) {
+                    clickedSlot = c;
+                    break;
+                }
+            }
+        }
+        if (clickedSlot >= 0) {
+            ItemStack clicked = mc.player.getInventory().getItem(clickedSlot);
+            if (clicked.is(Items.POTION) || clicked.is(Items.SPLASH_POTION) || clicked.is(Items.LINGERING_POTION)) {
+                ConfigButton.clickSound();
+                s.loadFromPotion(clicked);
+            }
+        }
+    }
+
+    private void selectFirstActive() {
+        if (activeEffects.isEmpty()) {
+            deselect();
+            return;
+        }
+        ResourceLocation firstId = activeEffects.keySet().iterator().next();
+        for (int i = 0; i < entries.size(); i++) {
+            if (entries.get(i).id().equals(firstId)) {
+                selectRow(i);
+                return;
+            }
+        }
+        deselect();
+    }
+
+    private void loadFromPotion(ItemStack stack) {
+        typeIdx = stack.is(Items.LINGERING_POTION) ? 2 : stack.is(Items.SPLASH_POTION) ? 1 : 0;
+        activeEffects.clear();
+        List<net.minecraft.world.effect.MobEffectInstance> insts = net.minecraft.world.item.alchemy.PotionUtils.getMobEffects(stack);
+        for (var inst : insts) {
+            ResourceLocation id = BuiltInRegistries.MOB_EFFECT.getKey(inst.getEffect());
+            if (id != null) {
+                activeEffects.put(id, new EffectSpec(Math.max(20, inst.getDuration()), Math.max(0, Math.min(3, inst.getAmplifier()))));
+            }
+        }
+        selectFirstActive();
     }
 
     @SubscribeEvent(priority = EventPriority.HIGH)
@@ -358,9 +541,29 @@ public final class UtilityPotionScreen extends Screen {
     @SubscribeEvent(priority = EventPriority.HIGH)
     static void onKeyPressed(ScreenEvent.KeyPressed.Pre event) {
         if (!(event.getScreen() instanceof UtilityPotionScreen s)) return;
-        if (event.getKeyCode() == Keys.ESCAPE) {
+        int code = event.getKeyCode();
+        if (s.durationFocused) {
+            event.setCanceled(true);
+            if (code == Keys.ENTER || code == Keys.KP_ENTER || code == Keys.ESCAPE) {
+                s.commitDuration();
+            } else if (code == Keys.BACKSPACE) {
+                if (!s.durationDigits.isEmpty()) s.durationDigits = s.durationDigits.substring(0, s.durationDigits.length() - 1);
+            }
+            return;
+        }
+        if (code == Keys.ESCAPE) {
             McCompat.setScreen(s.parent);
             event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    static void onCharTyped(ScreenEvent.CharacterTyped.Pre event) {
+        if (!(event.getScreen() instanceof UtilityPotionScreen s) || !s.durationFocused) return;
+        event.setCanceled(true);
+        int c = event.getCodePoint();
+        if (c >= '0' && c <= '9' && s.durationDigits.length() < 4) {
+            s.durationDigits = s.durationDigits + (char) c;
         }
     }
 }
