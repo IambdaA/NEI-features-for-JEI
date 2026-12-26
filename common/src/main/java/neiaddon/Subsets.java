@@ -102,6 +102,7 @@ public final class Subsets {
 
     private static Tag root;
     private static Object builtFor;
+    private static boolean drawingTooltip;
     private static Set<String> allKeys = Set.of();
 
     private static Tag child(Tag parent, String name) {
@@ -578,8 +579,16 @@ public final class Subsets {
         return colAt(mx, my) != null;
     }
 
+    static boolean hovered() {
+        return open() && colAt(lastMx, lastMy) != null;
+    }
+
+    static boolean isDrawingTooltip() {
+        return drawingTooltip;
+    }
+
     private static int topClearance(Screen s, int x, int w) {
-        int top = 2;
+        int top = Math.max(2, UtilityBar.bottomUnder(x, w));
         for (net.minecraft.client.renderer.Rect2i r : ScreenAreas.widgets(s)) {
             if (r.getY() < 120 && r.getHeight() < s.height / 2 && r.getX() < x + w && x < r.getX() + r.getWidth()) {
                 top = Math.max(top, r.getY() + r.getHeight() + 2);
@@ -852,11 +861,19 @@ public final class Subsets {
         Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.identity();
+        Font font = Minecraft.getInstance().font;
         try {
-            Font font = Minecraft.getInstance().font;
             for (Col c : cols) drawColumn(g, font, c);
+        } finally {
+            pose.popMatrix();
+        }
+        pose.pushMatrix();
+        pose.identity();
+        drawingTooltip = true;
+        try {
             drawTooltip(g, font);
         } finally {
+            drawingTooltip = false;
             pose.popMatrix();
         }
     }

@@ -53,7 +53,9 @@ final class UtilityBar {
         NOON(240, 48),
         DUSK(288, 48),
         MIDNIGHT(312, 48),
-        HEAL(336, 48);
+        HEAL(336, 48),
+        ENCHANT(-1, -1),
+        POTION(-1, -1);
 
         final int u;
         final int v;
@@ -88,9 +90,22 @@ final class UtilityBar {
             case HEAL -> all || AddonConfig.UTIL_HEAL.get();
             case DELETE -> all || AddonConfig.UTIL_DELETE.get();
             case MAGNET -> all || AddonConfig.UTIL_MAGNET.get();
+            case ENCHANT -> all || AddonConfig.UTIL_ENCHANT.get();
+            case POTION -> all || AddonConfig.UTIL_POTION.get();
             case GAMEMODE -> (all || AddonConfig.UTIL_GAMEMODE.get()) && cycle().size() > 1;
             default -> all || AddonConfig.UTIL_TIME.get();
         };
+    }
+
+    /** Bottom edge (y + height) of any utility bar button overlapping horizontal range [x, x + w), or 0. */
+    static int bottomUnder(int x, int w) {
+        int bottom = 0;
+        for (Button b : buttons) {
+            if (b.x() < x + w && x < b.x() + W) {
+                bottom = Math.max(bottom, b.y() + H + 2);
+            }
+        }
+        return bottom;
     }
 
     /** Lays the buttons out in rows inside {@code width} pixels from (x, y). Returns the height they take, 0 for none. */
@@ -183,6 +198,8 @@ final class UtilityBar {
                 UtilityCommands.run("effect give @s minecraft:instant_health 1 10 true");
                 UtilityCommands.run("effect give @s minecraft:saturation 1 10 true");
             }
+            case ENCHANT -> UtilityEnchantScreen.open(screen);
+            case POTION -> UtilityPotionScreen.open(screen);
         }
     }
 
@@ -229,6 +246,8 @@ final class UtilityBar {
             case DUSK -> List.of(Lang.get("neiaddon.utilitybar.time_dusk"));
             case MIDNIGHT -> List.of(Lang.get("neiaddon.utilitybar.time_midnight"));
             case HEAL -> List.of(Lang.get("neiaddon.utilitybar.heal"));
+            case ENCHANT -> List.of(Lang.get("neiaddon.utilitybar.enchant"));
+            case POTION -> List.of(Lang.get("neiaddon.utilitybar.potion"));
         };
     }
 
@@ -300,15 +319,22 @@ final class UtilityBar {
         pose.pushMatrix();
         pose.identity();
         try {
-            Button hover = at(event.getMouseX(), event.getMouseY());
+            Button hover = Subsets.contains(event.getMouseX(), event.getMouseY()) ? null : at(event.getMouseX(), event.getMouseY());
             for (Button b : buttons) {
                 BookmarkPanel.button(g, font, b.x(), b.y(), W, H, "", b == hover || active(b.kind()));
-                int[] icon = iconOf(b.kind());
-                pose.pushMatrix();
-                pose.translate(b.x() + (W - ICON / 2) / 2, b.y() + (H - ICON / 2) / 2);
-                pose.scale(0.5f, 0.5f);
-                g.blit(GuiPipeline.TEXTURED, SPRITES, 0, 0, (float) icon[0], (float) icon[1], ICON, ICON, SHEET, SHEET);
-                pose.popMatrix();
+                if (b.kind() == Kind.ENCHANT || b.kind() == Kind.POTION) {
+                    ItemStack iconStack = new ItemStack(b.kind() == Kind.ENCHANT
+                        ? net.minecraft.world.item.Items.ENCHANTING_TABLE
+                        : net.minecraft.world.item.Items.POTION);
+                    FluidStacks.item(g, iconStack, b.x() + 1, b.y() + 1);
+                } else {
+                    int[] icon = iconOf(b.kind());
+                    pose.pushMatrix();
+                    pose.translate(b.x() + (W - ICON / 2) / 2, b.y() + (H - ICON / 2) / 2);
+                    pose.scale(0.5f, 0.5f);
+                    g.blit(GuiPipeline.TEXTURED, SPRITES, 0, 0, (float) icon[0], (float) icon[1], ICON, ICON, SHEET, SHEET);
+                    pose.popMatrix();
+                }
             }
             if (hover != null) {
                 List<FormattedCharSequence> lines = new ArrayList<>();
@@ -327,6 +353,7 @@ final class UtilityBar {
     static void onMousePressed(ScreenEvent.MouseButtonPressed.Pre event) {
         Screen screen = event.getScreen();
         if (!BookmarkPanel.supports(screen)) return;
+        if (Subsets.contains(event.getMouseX(), event.getMouseY())) return;
         BookmarkPanel.layout(screen);
         Button hit = at(event.getMouseX(), event.getMouseY());
         if (hit != null) {
