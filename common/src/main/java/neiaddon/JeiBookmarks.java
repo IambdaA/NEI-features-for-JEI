@@ -212,19 +212,19 @@ public final class JeiBookmarks {
             // a bee of Productive Bees (see Bees): our entry for it was made by the bookmark key, not by JEI's list, and a
             // bee in JEI's own list stays there (it has no item to turn into one of ours, and JEI can still draw it)
             if (Bees.idOf(shown.getIngredient()) != null) return false;
-            // a fluid: one bucket of it, as the bookmark key itself gives
+            // a fluid: 0 by default, one bucket with Shift
             JeiFluids.Hit fluid = JeiFluids.of(shown);
             if (fluid != null) {
-                Bookmarks.toggle(fluid.carrier(), 1000);
+                Bookmarks.toggle(fluid.carrier(), McCompat.shift() ? 1000 : 0);
                 return true;
             }
-            // any other JEI ingredient type (a Mekanism chemical): one bucket of it, as the bookmark key gives
+            // any other JEI ingredient type (a Mekanism chemical): 0 by default, one bucket with Shift
             JeiIngredients.Hit other = JeiIngredients.of(shown);
             if (other == null) return false;
-            Bookmarks.toggle(other.carrier(), 1000);
+            Bookmarks.toggle(other.carrier(), McCompat.shift() ? 1000 : 0);
             return true;
         }
-        Bookmarks.toggle(stack.get(), 1);
+        Bookmarks.toggle(stack.get(), McCompat.shift() ? QuantityField.scrollMultiplier(stack.get()) : 0);
         return true;
     }
 
