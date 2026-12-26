@@ -222,6 +222,7 @@ public final class QuantityField {
             event.setCanceled(true);
         } else if (in(mx, my, x, y, BTN, H) || in(mx, my, more, y, BTN, H)) {
             if (event.getButton() == 0) {
+                ConfigButton.clickSound();
                 set(quantity() + (mx >= more ? step() : -step()));
                 AddonConfig.ITEM_QUANTITY.save();
                 // the box shows the typed text while selected: show the new amount there too
@@ -232,6 +233,7 @@ public final class QuantityField {
             unfocus();
         }
     }
+
 
     @SubscribeEvent(priority = EventPriority.HIGH)
     static void onScroll(ScreenEvent.MouseScrolled.Pre event) {
