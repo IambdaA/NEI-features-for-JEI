@@ -201,10 +201,10 @@ public final class AddonConfig {
         .define("utilityMagnet", true);
     public static final ConfigSpec.BooleanValue UTIL_ENCHANT = B
         .comment("Utility mode: the enchanting menu button.")
-        .define("utilityEnchant", false);
+        .define("utilityEnchant", true);
     public static final ConfigSpec.BooleanValue UTIL_POTION = B
         .comment("Utility mode: the potion menu button.")
-        .define("utilityPotion", false);
+        .define("utilityPotion", true);
     public static final ConfigSpec.BooleanValue GM_CREATIVE = B
         .comment("The game mode button cycles to creative.")
         .define("gamemodeCreative", true);
