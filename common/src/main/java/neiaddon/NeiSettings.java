@@ -11,6 +11,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import neiaddon.config.ConfigSpec;
 import neiaddon.event.EventPriority;
 import neiaddon.event.ScreenEvent;
@@ -56,6 +59,7 @@ public final class NeiSettings extends Screen {
     private static final int SHEET = 512;
 
     private static final ResourceLocation SPRITES = ResourceLocation.fromNamespaceAndPath(NeiAddon.MODID, "textures/nei_sprites.png");
+    private static final ResourceLocation DIRT = ResourceLocation.withDefaultNamespace("textures/block/dirt.png");
     private static final ResourceLocation BTN = ResourceLocation.parse("minecraft:widget/button");
     private static final ResourceLocation BTN_HOVER = ResourceLocation.parse("minecraft:widget/button_highlighted");
     private static final ResourceLocation BTN_OFF = ResourceLocation.parse("minecraft:widget/button_disabled");
@@ -64,8 +68,13 @@ public final class NeiSettings extends Screen {
         PAGE, ACTION, TOGGLE, NUMBER, CHOICE, COLOR, ICONS, JEI_TOGGLE, JEI_CHOICE, JEI_TEXT, HEADER, SEARCH
     }
 
-    /** One icon button of an icon row: its name (the tooltip), the yes/no it sets and where its picture is on the sheet. */
-    private record Icon(String name, ConfigSpec.BooleanValue value, int u, int v) {}
+    /** One icon button of an icon row: its name (the tooltip), the yes/no it sets and where its picture is on the sheet (or an item stack). */
+    private record Icon(String name, ConfigSpec.BooleanValue value, int u, int v, Item item) {
+
+        Icon(String name, ConfigSpec.BooleanValue value, int u, int v) {
+            this(name, value, u, v, null);
+        }
+    }
 
     private record Box(int x, int w) {}
 
@@ -313,6 +322,8 @@ public final class NeiSettings extends Screen {
             .toggle("bookmarks_panel_visibility", AddonConfig.BM_VISIBLE, "hidden", "visible")
             .toggle("world_specific", AddonConfig.BM_WORLD_SPECIFIC)
             .toggle("rei_style_animation_in_bookmarks", AddonConfig.BM_ANIMATION)
+            .toggle("item_appearing_animation", AddonConfig.BM_APPEAR_ANIMATION)
+            .toggle("group_missing_items", AddonConfig.BM_GROUP_MISSING)
             .choice("show_recipe_tooltips_in_bookmarks", AddonConfig.BM_TOOLTIP_MODE, "none", "in_horizontal_view", "in_vertical_view", "always")
             .choice("show_recipe_marker", AddonConfig.BM_MARKER_MODE, "first_result", "every_result_r", "background")
             .number("chain_tooltip_rows", AddonConfig.BM_TIP_ROWS, 0, 50)
@@ -361,7 +372,11 @@ public final class NeiSettings extends Screen {
                 new Icon(Lang.get("neiaddon.options.inventory.utilities.time"), AddonConfig.UTIL_TIME, UtilityBar.Kind.NOON.u, UtilityBar.Kind.NOON.v),
                 new Icon(Lang.get("neiaddon.options.inventory.utilities.rain"), AddonConfig.UTIL_RAIN, UtilityBar.Kind.RAIN.u, UtilityBar.Kind.RAIN.v),
                 new Icon(Lang.get("neiaddon.options.inventory.utilities.heal"), AddonConfig.UTIL_HEAL, UtilityBar.Kind.HEAL.u, UtilityBar.Kind.HEAL.v),
-                new Icon(Lang.get("neiaddon.options.inventory.utilities.gamemode"), AddonConfig.UTIL_GAMEMODE, UtilityBar.Kind.GAMEMODE.u, UtilityBar.Kind.GAMEMODE.v))
+                new Icon(Lang.get("neiaddon.options.inventory.utilities.delete"), AddonConfig.UTIL_DELETE, UtilityBar.Kind.DELETE.u, UtilityBar.Kind.DELETE.v),
+                new Icon(Lang.get("neiaddon.options.inventory.utilities.magnet"), AddonConfig.UTIL_MAGNET, UtilityBar.Kind.MAGNET.u, UtilityBar.Kind.MAGNET.v),
+                new Icon(Lang.get("neiaddon.options.inventory.utilities.gamemode"), AddonConfig.UTIL_GAMEMODE, UtilityBar.Kind.GAMEMODE.u, UtilityBar.Kind.GAMEMODE.v),
+                new Icon(Lang.get("neiaddon.options.inventory.utilities.enchant"), AddonConfig.UTIL_ENCHANT, -1, -1, Items.DIAMOND_SWORD),
+                new Icon(Lang.get("neiaddon.options.inventory.utilities.potion"), AddonConfig.UTIL_POTION, -1, -1, Items.POTION))
             .icons("gamemodes",
                 new Icon(Lang.get("neiaddon.options.inventory.gamemodes.creative"), AddonConfig.GM_CREATIVE, UtilityBar.CREATIVE_ICON[0], UtilityBar.CREATIVE_ICON[1]),
                 new Icon(Lang.get("neiaddon.options.inventory.gamemodes.adventure"), AddonConfig.GM_ADVENTURE, UtilityBar.ADVENTURE_ICON[0], UtilityBar.ADVENTURE_ICON[1]))
@@ -707,6 +722,21 @@ public final class NeiSettings extends Screen {
         }
     }
 
+    private void drawDirtBand(GuiGraphics g, int y0, int y1) {
+        if (y1 <= y0) return;
+        g.enableScissor(0, y0, width, y1);
+        try {
+            for (int ty = y0; ty < y1; ty += 32) {
+                for (int tx = 0; tx < width; tx += 32) {
+                    g.blit(DIRT, tx, ty, 0f, 0f, 32, 32, 32, 32);
+                }
+            }
+        } finally {
+            g.disableScissor();
+        }
+        g.fill(0, y0, width, y1, 0xA8000000);
+    }
+
     private void fade(GuiGraphics g, int y, boolean down) {
         for (int k = 0; k < 4; k++) {
             int alpha = 255 - (int) (255 * (k + 0.5) / 4);
@@ -729,9 +759,8 @@ public final class NeiSettings extends Screen {
         int lb = listBottom();
         List<String> tip = new ArrayList<>();
 
-        // The list gets its own opaque background: in a world, renderBackground is see-through, so the HUD
-        // (hearts, hotbar) showed through behind the bottom rows
-        g.fill(slotX(), LIST_TOP, slotX() + slotW(), lb, 0xFF101010);
+        // Full-width uniform translucent dark tint across the scrollable band (no solid black center slab)
+        g.fill(0, LIST_TOP, width, lb, 0x48000000);
 
         // #45: draw the scroll bar's track only when there is a scroll bar: short pages used to show
         // an empty black track under the (already gated) thumb
@@ -771,7 +800,17 @@ public final class NeiSettings extends Screen {
                             int ix = b.x() + 24 * k;
                             boolean on = ic.value().get();
                             button(g, font, ix, y, BTN_H, BTN_H, "", on ? 1 : 0);
-                            icon(g, ic.u(), ic.v(), ix + 4, y + 4);
+                            if (ic.item() == null) {
+                                icon(g, ic.u(), ic.v(), ix + 4, y + 4);
+                            } else if (Minecraft.getInstance().level != null) {
+                                // only in a world: on 26.x an item has no components (and cannot be drawn) before that
+                                Pose p = Pose.of(g);
+                                p.pushMatrix();
+                                p.translate(ix + 4, y + 4);
+                                p.scale(0.75f, 0.75f);
+                                FluidStacks.item(g, new ItemStack(ic.item()), 0, 0);
+                                p.popMatrix();
+                            }
                             if (inRow && mouseX >= ix && mouseX < ix + BTN_H) {
                                 tip.add(ic.name());
                                 tip.add(Lang.get(on ? "neiaddon.options.icon_on" : "neiaddon.options.icon_off"));
@@ -788,11 +827,13 @@ public final class NeiSettings extends Screen {
             g.disableScissor();
         }
 
-        // #45: our bright tile strips above and below the list are gone, the vanilla background covers
-        // the whole screen now; the short fades stay only at the list's top and bottom edges, where a scrolled row
-        // is cut through and the fade keeps it readable
-        fade(g, LIST_TOP, true);
-        fade(g, lb, false);
+        // #95: GTNH NEI-style darkened dirt header and footer bars with crisp 1px edge lines and smooth fades
+        drawDirtBand(g, 0, LIST_TOP);
+        drawDirtBand(g, lb, height);
+        g.fill(0, LIST_TOP, width, LIST_TOP + 1, 0xFF000000);
+        g.fill(0, lb - 1, width, lb, 0xFF000000);
+        fade(g, LIST_TOP + 1, true);
+        fade(g, lb - 1, false);
 
         if (maxScroll() > 0) {
             int ty = thumbY();

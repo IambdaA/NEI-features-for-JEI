@@ -96,6 +96,9 @@ public final class EmiCompat {
 
         /** Opens EMI's recipe screen for the item: its recipes (recipes true) or the recipes that use it. */
         void showStack(ItemStack stack, boolean recipes);
+
+        /** Sets EMI's search bar text. */
+        void setSearchText(String text);
     }
 
     /** One EMI recipe as a transfer target. Implementations never throw. */
@@ -578,6 +581,17 @@ public final class EmiCompat {
             giveEmiFailed = true;
             NeiAddon.LOGGER.warn("Could not update the cursor through EMI; cursor actions keep JEI's way", e);
             return false;
+        }
+    }
+
+    /** Sets EMI's search bar text; no-op without EMI or after a failure. */
+    public static void setSearchText(String text) {
+        Hooks h = hooks;
+        if (h == null) return;
+        try {
+            h.setSearchText(text == null ? "" : text);
+        } catch (RuntimeException | LinkageError e) {
+            NeiAddon.LOGGER.warn("Could not set EMI's search text", e);
         }
     }
 

@@ -60,6 +60,8 @@ public final class CalcKeys {
     public static final KeyMapping RAIN = unbound("key.neiaddon.toggle_rain");
     public static final KeyMapping HEAL = unbound("key.neiaddon.heal");
     public static final KeyMapping CREATIVE = unbound("key.neiaddon.toggle_creative");
+    public static final KeyMapping ENCHANT = new KeyMapping("key.neiaddon.enchant", InputConstants.Type.KEYSYM, Keys.X, CATEGORY);
+    public static final KeyMapping POTION = new KeyMapping("key.neiaddon.potion", InputConstants.Type.KEYSYM, Keys.P, CATEGORY);
 
     /** For the in-game checks: a test driver cannot ask the key itself by name on a remapped game. */
     static boolean addUnbound() {
@@ -151,7 +153,7 @@ public final class CalcKeys {
     /** Every key mapping of the addon, for the loader to register. */
     public static java.util.List<KeyMapping> all() {
         return java.util.List.of(ADD, TREE, SEARCH_NAME, FAVORITE, CRAFT, FILL, CHAT_LINK, PULL, GIVE, HIDE, HUD_TOGGLE, HUD_POSITION, TIME_DAWN, TIME_NOON,
-            TIME_DUSK, TIME_MIDNIGHT, RAIN, HEAL, CREATIVE, ItemZoom.TOGGLE, ItemZoom.HOLD, ItemZoom.ZOOM_IN, ItemZoom.ZOOM_OUT);
+            TIME_DUSK, TIME_MIDNIGHT, RAIN, HEAL, CREATIVE, ENCHANT, POTION, ItemZoom.TOGGLE, ItemZoom.HOLD, ItemZoom.ZOOM_IN, ItemZoom.ZOOM_OUT);
     }
 
     /**
@@ -430,6 +432,19 @@ public final class CalcKeys {
                 return;
             }
         }
+        if (BookmarkPanel.supports(screen) && AddonConfig.CHEAT_MODE.get() > 0) {
+            boolean all = AddonConfig.CHEAT_MODE.get() == 2;
+            if (McCompat.matches(ENCHANT, key) && (all || AddonConfig.UTIL_ENCHANT.get())) {
+                UtilityEnchantScreen.open(screen);
+                event.setCanceled(true);
+                return;
+            }
+            if (McCompat.matches(POTION, key) && (all || AddonConfig.UTIL_POTION.get())) {
+                UtilityPotionScreen.open(screen);
+                event.setCanceled(true);
+                return;
+            }
+        }
         if (McCompat.matches(TREE, key) && RecipeHearts.onTreeKey()) {
             // the tree key over a heart (or EMI's default button) builds the recipe tree from the favorites and opens it.
             // The AE2 search (also T, HIGH priority) still gets T first on AE2 screens; no heart is on those screens.
@@ -452,20 +467,22 @@ public final class CalcKeys {
             }
             ItemStack stack = hoveredStack(screen);
             if (!stack.isEmpty()) {
-                // NEI bookmark.add toggles: an item that is already bookmarked is removed. Ctrl keeps the stack size.
-                long amount = !McCompat.ctrl() ? 1
-                    : listed.isPresent() ? QuantityField.scrollMultiplier(stack) : Math.max(1, stack.getCount());
+                // NEI bookmark.add toggles: plain A adds 0 (undefined qty); Shift+A/Ctrl+A uses Quantity Modifier on item list or stack count in inventory.
+                long amount = (shift || McCompat.ctrl())
+                    ? (listed.isPresent() ? QuantityField.scrollMultiplier(stack) : Math.max(1, stack.getCount()))
+                    : 0;
                 // NEI bookmarkItemsWithRecipe: over an item inside a recipe of the recipe screen the item keeps that recipe
                 Bookmarks.toggle(stack, amount, AddonConfig.BM_ITEMS_WITH_RECIPE.get() ? RecipeHearts.hoveredRecipeId() : null);
                 event.setCanceled(true);
             } else {
-                // a fluid of JEI's item list or of a recipe: its carrier is bookmarked here (one bucket, Ctrl keeps the slot's amount)
+                // a fluid of JEI's item list or of a recipe: its carrier is bookmarked here (0 by default, Shift/Ctrl keeps the slot's amount)
                 // and the key is used up, or JEI would put the fluid into its own bookmark list
                 JeiFluids.Hit fluid = JeiFluids.underMouse();
                 if (fluid != null) {
+                    long amount = (shift || McCompat.ctrl()) ? (fluid.milliBuckets() > 0 ? fluid.milliBuckets() : 1000) : 0;
                     Bookmarks.toggle(
                         fluid.carrier(),
-                        McCompat.ctrl() ? fluid.milliBuckets() : 1000,
+                        amount,
                         AddonConfig.BM_ITEMS_WITH_RECIPE.get() ? RecipeHearts.hoveredRecipeId() : null);
                     event.setCanceled(true);
                     return;
@@ -481,9 +498,10 @@ public final class CalcKeys {
                 // any other JEI ingredient type (Mekanism chemicals, ...): a carrier like a fluid's, counted in mB
                 JeiIngredients.Hit other = JeiIngredients.underMouse();
                 if (other == null) return;
+                long amount = (shift || McCompat.ctrl()) ? (other.milliBuckets() > 0 ? other.milliBuckets() : 1000) : 0;
                 Bookmarks.toggle(
                     other.carrier(),
-                    McCompat.ctrl() ? other.milliBuckets() : 1000,
+                    amount,
                     AddonConfig.BM_ITEMS_WITH_RECIPE.get() ? RecipeHearts.hoveredRecipeId() : null);
                 event.setCanceled(true);
             }

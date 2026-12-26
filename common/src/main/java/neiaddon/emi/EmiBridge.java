@@ -33,7 +33,9 @@ import neiaddon.Calculator;
 import neiaddon.EmiCompat;
 import neiaddon.Favorites;
 import neiaddon.FluidStacks;
+import neiaddon.McCompat;
 import neiaddon.NeiAddon;
+import neiaddon.QuantityField;
 import neiaddon.RecipeData;
 import neiaddon.RecipeShape;
 import net.minecraft.client.gui.GuiGraphics;
@@ -79,6 +81,11 @@ public final class EmiBridge implements EmiCompat.Hooks {
     @Override
     public boolean cheatMode() {
         return EmiApi.isCheatMode();
+    }
+
+    @Override
+    public void setSearchText(String text) {
+        EmiApi.setSearchText(text);
     }
 
     // #36: EMI's own give, like its Ctrl + click. Only EMI's api is on our compile classpath, so its
@@ -782,18 +789,19 @@ public final class EmiBridge implements EmiCompat.Hooks {
         }
         EmiStack first = stacks.get(0);
         ItemStack item;
-        long amount = 1;
+        long amount = 0;
         if (first.getKey() instanceof Fluid f && f != Fluids.EMPTY) {
             item = FluidStacks.carrier(BuiltInRegistries.FLUID.getKey(f));
-            amount = 1000;
+            amount = McCompat.shift() ? 1000 : 0;
         } else {
             item = first.getItemStack();
+            if (!item.isEmpty()) amount = McCompat.shift() ? QuantityField.scrollMultiplier(item) : 0;
         }
         if (item.isEmpty()) {
             skipped("its first stack is not an item or a fluid");
             return;
         }
-        if (!Bookmarks.isBookmarked(item)) Bookmarks.add(item, amount);
+        Bookmarks.toggle(item, amount);
         removeFavorite.invoke(null, favorite);
         saveFavorites.invoke(null);
     }

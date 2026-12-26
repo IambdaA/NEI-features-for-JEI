@@ -7,6 +7,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.world.item.ItemStack;
 import neiaddon.event.EventPriority;
+import neiaddon.event.InputEvent;
 import neiaddon.event.SubscribeEvent;
 import neiaddon.event.ScreenEvent;
 
@@ -235,6 +236,7 @@ public final class QuantityField {
             event.setCanceled(true);
         } else if (in(mx, my, x, y, BTN, H) || in(mx, my, more, y, BTN, H)) {
             if (event.getButton() == 0) {
+                ConfigButton.clickSound();
                 set(quantity() + (mx >= more ? step() : -step()));
                 AddonConfig.ITEM_QUANTITY.save();
                 // the box shows the typed text while selected: show the new amount there too
@@ -244,6 +246,21 @@ public final class QuantityField {
         } else {
             unfocus();
         }
+    }
+
+    /** Unfocuses the field when clicking anywhere outside it, including EMI's search box (which consumes the screen event). */
+    @SubscribeEvent
+    static void onMouseDown(InputEvent.MouseButtonPre event) {
+        if (!focused) return;
+        Screen s = McCompat.screen();
+        if (!visible(s)) {
+            focused = false;
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        double mx = mc.mouseHandler.xpos() * mc.getWindow().getGuiScaledWidth() / mc.getWindow().getScreenWidth();
+        double my = mc.mouseHandler.ypos() * mc.getWindow().getGuiScaledHeight() / mc.getWindow().getScreenHeight();
+        if (!in(mx, my, x(s), y(s), width(s), H)) unfocus();
     }
 
     @SubscribeEvent(priority = EventPriority.HIGH)

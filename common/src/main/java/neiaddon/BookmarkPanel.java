@@ -121,6 +121,7 @@ public final class BookmarkPanel {
     private static int[] visYs = new int[32];
     private static int[] visBg = new int[32];
     private static boolean[] visRecipeResult = new boolean[32];
+    private static boolean[] visReorder = new boolean[32];
     private static int lastMx, lastMy;
 
     // strip drag (grouping)
@@ -132,6 +133,8 @@ public final class BookmarkPanel {
     // item reorder drag (reorderRecipe: the recipe the dragged slot stands for, null for a plain item)
     private static Bookmarks.Entry reorder;
     private static String reorderRecipe;
+    private static Bookmarks.Entry lastReorderSwap;
+    private static String lastReorderRecipe;
     // whole-group move (Shift + left drag on the strip)
     private static int moveGroup = -1;
     // a press on a bookmark waits for its release: a click then opens recipes (or gives, in Cheat Mode), and a drag
@@ -771,7 +774,11 @@ public final class BookmarkPanel {
      * colors: resource packs and mods that restyle the game's buttons (ATM9's dark mode, for one) restyle these too.
      */
     static void button(GuiGraphics g, Font font, int x, int y, int w, int h, String label, boolean over) {
-        NeiSettings.button(g, font, x, y, w, h, label, over ? 2 : 1);
+        button(g, font, x, y, w, h, label, over, true);
+    }
+
+    static void button(GuiGraphics g, Font font, int x, int y, int w, int h, String label, boolean over, boolean enabled) {
+        NeiSettings.button(g, font, x, y, w, h, label, !enabled ? 0 : over ? 2 : 1);
     }
 
     /** 1.21.1 draws with a depth test: the panel sits in front of the container's own items. */
@@ -900,8 +907,9 @@ public final class BookmarkPanel {
         int labW = barW() - BTN * 2;
         boolean overLabel = in(mx, my, labX, hdrY(), labW, BTN);
         if (pages > 1 || !page.entries.isEmpty()) {
-            button(g, font, hdrPrevX(), hdrY(), BTN, BTN, "<", overPrev);
-            button(g, font, hdrNextX(), hdrY(), BTN, BTN, ">", overNext);
+            boolean canGridPage = pages > 1;
+            button(g, font, hdrPrevX(), hdrY(), BTN, BTN, "<", overPrev && canGridPage, canGridPage);
+            button(g, font, hdrNextX(), hdrY(), BTN, BTN, ">", overNext && canGridPage, canGridPage);
             String label = isChain(page, Bookmarks.NO_GROUP) ? "§2[§r" + (gridPage + 1) + "/" + pages + "§2]§r"
                 : (gridPage + 1) + "/" + pages;
             g.drawString(font, label, labX + (labW - font.width(label)) / 2, hdrY() + 4, 0xFFFFFFFF, true);
@@ -912,12 +920,14 @@ public final class BookmarkPanel {
 
         // bottom bar
         boolean nsOn = nsShown(page);
+        boolean canNsPrev = Bookmarks.pageCount() > 1;
+        boolean canNsNext = Bookmarks.pageCount() > 1 || !page.entries.isEmpty();
         boolean overNsPrev = nsOn && in(mx, my, nsPrevX(), footY, BTN, BTN);
         boolean overNsNext = nsOn && in(mx, my, nsNextX(), footY, BTN, BTN);
         String ns = (Bookmarks.activePage + 1) + "/" + Bookmarks.pageCount();
         if (nsOn) {
-            button(g, font, nsPrevX(), footY, BTN, BTN, "<", overNsPrev);
-            button(g, font, nsNextX(), footY, BTN, BTN, ">", overNsNext);
+            button(g, font, nsPrevX(), footY, BTN, BTN, "<", overNsPrev && canNsPrev, canNsPrev);
+            button(g, font, nsNextX(), footY, BTN, BTN, ">", overNsNext && canNsNext, canNsNext);
             g.drawString(font, ns, nsCenter() - font.width(ns) / 2, footY + 4, 0xFFFFFFFF, true);
         }
         if (overNsPrev || overNsNext) tip = List.of(Lang.get("neiaddon.bookmarks.page", ns), "§7" + Lang.get("neiaddon.bookmarks.page_scroll"));
@@ -935,6 +945,7 @@ public final class BookmarkPanel {
             groupTip = groupTip(page, gid, false);
         }
         final int fHoverStripRow = hoverStripRow;
+        final int fMoveTargetRow = moveGroup > 0 ? clampRow(my) : -1;
         Pose.batched(g, () -> {
             if (fHoverStripRow >= 0) {
                 int y = gridTop + (fHoverStripRow - first) * SLOT;
@@ -986,6 +997,8 @@ public final class BookmarkPanel {
         visShown.clear();
         int visCount = 0;
         beginSlide(page);
+        beginAppear(page);
+        Set<String> reorderFamily = (reorder != null && reorderRecipe != null) ? family(page, reorder.groupId, reorderRecipe) : Set.of();
         for (Cell c : cells) {
             if (c.row() < first || c.row() >= last) continue;
             int x = cellX(c);
@@ -995,12 +1008,15 @@ public final class BookmarkPanel {
                 x = at[0];
                 y = at[1];
             }
-            boolean hovered = c == hover || (reorder != null && c.entry() == reorder);
+            boolean isReorderSlot = reorder != null && (c.entry() == reorder
+                || (!reorderFamily.isEmpty() && c.entry().isRecipe() && c.entry().groupId == reorder.groupId && reorderFamily.contains(c.entry().recipeId)));
+            boolean hovered = c == hover || isReorderSlot;
             boolean recipeResult = c.recipe() != null && c.entry().type != ChainItem.Type.INGREDIENT;
             Shown shown = shownOf(page, c, hold);
             int shownColor = shownColor(page, c, shown);
             int bg = 0;
-            if (shownColor != 0) bg = shownColor;
+            if (isReorderSlot) bg = 0;
+            else if (shownColor != 0) bg = shownColor;
             else if (hovered) bg = HIGHLIGHT;
             else if (recipeResult && shown != Shown.SHIFT && AddonConfig.BM_MARKER_MODE.get() == 2) bg = RESULT_BG;
             ItemStack stack = stackOf(c.entry());
@@ -1010,6 +1026,7 @@ public final class BookmarkPanel {
                 visYs = java.util.Arrays.copyOf(visYs, next);
                 visBg = java.util.Arrays.copyOf(visBg, next);
                 visRecipeResult = java.util.Arrays.copyOf(visRecipeResult, next);
+                visReorder = java.util.Arrays.copyOf(visReorder, next);
             }
             visCells.add(c);
             visStacks.add(stack);
@@ -1018,6 +1035,7 @@ public final class BookmarkPanel {
             visYs[visCount] = y;
             visBg[visCount] = bg;
             visRecipeResult[visCount] = recipeResult;
+            visReorder[visCount] = isReorderSlot;
             visCount++;
             if (c == hover) tipStack = stack;
         }
@@ -1026,17 +1044,26 @@ public final class BookmarkPanel {
         Pose.batched(g, () -> {
             for (int i = 0; i < fVisCount; i++) {
                 int bg = visBg[i];
-                if (bg != 0) g.fill(visXs[i], visYs[i], visXs[i] + SLOT, visYs[i] + SLOT, bg);
+                if (bg != 0) {
+                    g.fill(visXs[i], visYs[i], visXs[i] + SLOT, visYs[i] + SLOT, bg);
+                }
             }
         });
         ITEM_BATCH.reset();
         for (int i = 0; i < visCount; i++) {
+            if (visReorder[i]) continue;
             Cell c = visCells.get(i);
             ItemStack stack = visStacks.get(i);
-            if (c.entry().isBee() || !ITEM_BATCH.add(stack, visXs[i], visYs[i])) {
+            float scale = AddonConfig.BM_APPEAR_ANIMATION.get()
+                ? appearScale(new SlideKey(c.entry(), slideOcc.getOrDefault(c, 0))) : 1f;
+            if (scale < 1f || c.entry().isBee() || !ITEM_BATCH.add(stack, visXs[i], visYs[i])) {
                 Pose cellPose = Pose.of(g);
                 cellPose.pushMatrix();
                 cellPose.translate(visXs[i], visYs[i]);
+                if (scale < 1f) {
+                    cellPose.translate(SLOT * (1f - scale) * 0.5f, SLOT * (1f - scale) * 0.5f);
+                    cellPose.scale(scale, scale);
+                }
                 cellPose.scale(SLOT / 18f, SLOT / 18f);
                 if (c.entry().isBee()) Bees.draw(g, c.entry().itemId(), 1, 1);
                 else FluidStacks.item(g, stack, 1, 1);
@@ -1044,7 +1071,9 @@ public final class BookmarkPanel {
             }
         }
         ITEM_BATCH.flush(g, SLOT);
+        endAppear();
         for (int i = 0; i < visCount; i++) {
+            if (visReorder[i]) continue;
             Cell c = visCells.get(i);
             ItemStack stack = visStacks.get(i);
             Shown shown = visShown.get(i);
@@ -1055,7 +1084,7 @@ public final class BookmarkPanel {
             cellPose.scale(SLOT / 18f, SLOT / 18f);
             g.renderItemDecorations(font, stack, 1, 1, null);
             long amount = shownAmount(c, shown);
-            if (amount > 0) {
+            if (amount > 0 || (shown == Shown.REAL && !c.entry().isBee())) {
                 String text = FluidStacks.isMilli(stack) ? FluidStacks.milliLabel(amount) : format(amount);
                 drawSmall(g, font, text, 1 + 16 - font.width(text) * 0.5f, 1 + 16 - 9 * 0.5f, 0xFFFFFFFF);
             }
@@ -1292,10 +1321,65 @@ public final class BookmarkPanel {
         }
         slideNext.clear();
         slideOcc.clear();
-        // the occurrence counts are only read by the slide animation (off by default)
-        if (!AddonConfig.BM_ANIMATION.get()) return;
+        // the occurrence counts are only read by the animations
+        if (!AddonConfig.BM_ANIMATION.get() && !AddonConfig.BM_APPEAR_ANIMATION.get()) return;
         Map<Bookmarks.Entry, Integer> counts = new IdentityHashMap<>();
         for (Cell c : cells) slideOcc.put(c, counts.merge(c.entry(), 1, Integer::sum) - 1);
+    }
+
+    private static final Map<SlideKey, Long> appearStart = new HashMap<>();
+    private static Set<SlideKey> appearPrev = new HashSet<>();
+    private static Set<SlideKey> appearNext = new HashSet<>();
+    private static Object appearPage;
+    private static int appearGrid = -1;
+    private static long appearStamp;
+    private static long appearNow;
+
+    private static void beginAppear(Bookmarks.Page page) {
+        if (!AddonConfig.BM_APPEAR_ANIMATION.get()) {
+            appearStart.clear();
+            appearPrev.clear();
+            appearNext.clear();
+            return;
+        }
+        appearNow = System.nanoTime();
+        if (appearPage != page || appearGrid != gridPage || (appearStamp != 0 && appearNow - appearStamp > 500_000_000L)) {
+            appearPrev.clear();
+            appearStart.clear();
+            // Seed currently visible bookmarks so opening/switching pages does not pop them in (only newly added items animate)
+            int first = firstRow();
+            int last = Math.min(totalRows, first + rows);
+            for (Cell c : cells) {
+                if (c.row() >= first && c.row() < last) {
+                    appearPrev.add(new SlideKey(c.entry(), slideOcc.getOrDefault(c, 0)));
+                }
+            }
+            appearPage = page;
+            appearGrid = gridPage;
+        }
+        appearStamp = appearNow;
+        appearNext.clear();
+    }
+
+    private static float appearScale(SlideKey key) {
+        appearNext.add(key);
+        if (!appearPrev.contains(key)) appearStart.putIfAbsent(key, appearNow);
+        Long start = appearStart.get(key);
+        if (start == null) return 1f;
+        float t = Math.min(1f, (appearNow - start) / 180_000_000f);
+        if (t >= 1f) {
+            appearStart.remove(key);
+            return 1f;
+        }
+        float inv = 1f - t;
+        return Math.max(0.05f, 1f - inv * inv * inv);
+    }
+
+    private static void endAppear() {
+        Set<SlideKey> done = appearPrev;
+        appearPrev = appearNext;
+        appearNext = done;
+        appearStart.keySet().retainAll(appearPrev);
     }
 
     private static int[] slideTo(SlideKey key, int x, int y) {
@@ -1374,9 +1458,46 @@ public final class BookmarkPanel {
             k.put(HotkeyTips.keys("SHIFT", "LMB", "Drag"), Lang.get("neiaddon.bookmarks.move_position"));
         }
         tip.addAll(HotkeyTips.hotkeyLines(k));
-        List<Section> sections = isChain(page, gid) ? chainSections(page, gid) : List.of();
-        if (!sections.isEmpty() && !AddonConfig.BM_TIP_VERTICAL.get()) tip.add("§b" + Lang.get("neiaddon.bookmarks.crafting_chain"));
+        boolean chain = isChain(page, gid);
+        List<Section> sections = chain ? chainSections(page, gid)
+            : (AddonConfig.BM_GROUP_MISSING.get() && (gid > 0 || label)) ? plainGroupMissingSections(page, gid)
+                : List.of();
+        if (chain && !sections.isEmpty() && !AddonConfig.BM_TIP_VERTICAL.get()) tip.add("§b" + Lang.get("neiaddon.bookmarks.crafting_chain"));
         return new GroupTip(tip, sections);
+    }
+
+    /** #88: ingredients / missing items in a plain (non-chain) group, matching GTNH NEI's Shift/non-Shift sections. */
+    private static List<Section> plainGroupMissingSections(Bookmarks.Page page, int gid) {
+        Map<String, Object[]> wanted = new LinkedHashMap<>();
+        for (Bookmarks.Entry e : page.entries) {
+            if (e.groupId != gid || e.isBee() || e.key == null || e.type == ChainItem.Type.INGREDIENT || e.amount <= 0) continue;
+            String id = e.itemId();
+            if (id == null) continue;
+            Object[] slot = wanted.computeIfAbsent(id, k -> new Object[] { e.key.sample, 0L });
+            slot[1] = (Long) slot[1] + e.amount;
+        }
+        if (wanted.isEmpty()) return List.of();
+        boolean vertical = AddonConfig.BM_TIP_VERTICAL.get();
+        int maxRows = vertical ? verticalMaxRows() : tipRows();
+        int namedRows = vertical ? verticalNamedRows(maxRows) : 0;
+        if (!shift()) {
+            List<Map.Entry<String, Object[]>> all = new ArrayList<>(wanted.entrySet());
+            return List.of(sectionOf(Lang.get("neiaddon.tree.items.ingredients"), "§e", all, maxRows, namedRows, 0));
+        }
+        Map<String, Long> have = inventoryCounts();
+        List<Map.Entry<String, Object[]>> missing = new ArrayList<>();
+        List<Map.Entry<String, Object[]>> available = new ArrayList<>();
+        for (Map.Entry<String, Object[]> e : wanted.entrySet()) {
+            long need = (Long) e.getValue()[1];
+            long inv = have.getOrDefault(e.getKey(), 0L);
+            long shortBy = need - inv;
+            if (shortBy > 0) missing.add(Map.entry(e.getKey(), new Object[] { e.getValue()[0], shortBy }));
+            if (inv > 0) available.add(Map.entry(e.getKey(), new Object[] { e.getValue()[0], Math.min(need, inv) }));
+        }
+        List<Section> out = new ArrayList<>();
+        if (!missing.isEmpty()) out.add(sectionOf(Lang.get("neiaddon.bookmarks.missing_items"), "§c", missing, maxRows, namedRows, missing.size()));
+        if (!available.isEmpty()) out.add(sectionOf(Lang.get("neiaddon.tree.items.ingredients"), "§e", available, maxRows, namedRows, 0));
+        return out;
     }
 
     /** NEI's RecipeChainTooltipLineHandler.createLines without Shift: what the chain makes and what it needs. */
@@ -1933,37 +2054,55 @@ public final class BookmarkPanel {
 
         // bottom bar
         if (nsShown(page) && in(mx, my, nsPrevX(), footY, BTN, BTN)) {
-            if (button == 0) Bookmarks.prevPage();
+            if (button == 0 && Bookmarks.pageCount() > 1) {
+                ConfigButton.clickSound();
+                Bookmarks.prevPage();
+            }
             return;
         }
         if (nsShown(page) && in(mx, my, nsNextX(), footY, BTN, BTN)) {
-            if (button == 0) Bookmarks.nextPage();
+            if (button == 0 && (Bookmarks.pageCount() > 1 || !page.entries.isEmpty())) {
+                ConfigButton.clickSound();
+                Bookmarks.nextPage();
+            }
             return;
         }
         if (pullShown(page) && in(mx, my, pullX(), footY, BTN, BTN)) {
-            if (button == 0) Pull.pull(Bookmarks.pullMath(page, Bookmarks.NO_GROUP), shift());
+            if (button == 0) {
+                ConfigButton.clickSound();
+                Pull.pull(Bookmarks.pullMath(page, Bookmarks.NO_GROUP), shift());
+            }
             return;
         }
         // top bar
         if (in(mx, my, hdrPrevX(), hdrY(), BTN, BTN)) {
-            if (button == 0) gridPage = gridPage == 0 ? gridPages() - 1 : gridPage - 1;
+            if (button == 0 && gridPages() > 1) {
+                ConfigButton.clickSound();
+                gridPage = gridPage == 0 ? gridPages() - 1 : gridPage - 1;
+            }
             return;
         }
         if (in(mx, my, hdrNextX(), hdrY(), BTN, BTN)) {
-            if (button == 0) gridPage = gridPage >= gridPages() - 1 ? 0 : gridPage + 1;
+            if (button == 0 && gridPages() > 1) {
+                ConfigButton.clickSound();
+                gridPage = gridPage >= gridPages() - 1 ? 0 : gridPage + 1;
+            }
             return;
         }
         if (in(mx, my, px + BTN, hdrY(), barW() - BTN * 2, BTN)) {
             // NEI: the page label is the handle of the default (ungrouped) group
             if (button == 0 && alt()) {
+                ConfigButton.clickSound();
                 Bookmarks.GroupMeta m = page.meta(Bookmarks.NO_GROUP);
                 m.collapsed = !m.collapsed;
                 Bookmarks.save();
             } else if (button == 0) {
+                ConfigButton.clickSound();
                 Bookmarks.GroupMeta m = page.meta(Bookmarks.NO_GROUP);
                 m.todo = !m.todo;
                 Bookmarks.save();
             } else if (button == 1) {
+                ConfigButton.clickSound();
                 Bookmarks.GroupMeta m = page.meta(Bookmarks.NO_GROUP);
                 m.chain = !m.chain;
                 Bookmarks.save();
@@ -2004,6 +2143,7 @@ public final class BookmarkPanel {
             if (!isCollapsed(page, c.groupId())) {
                 reorder = e;
                 reorderRecipe = c.recipe();
+                lastReorderSwap = null;
             }
         } else if (button == 2 && chooserCell(page, c)) {
             // issue #39: a middle click opens the tag chooser for a slot whose ingredient accepts several items
@@ -2052,7 +2192,7 @@ public final class BookmarkPanel {
 
     /**
      * What a left click on a bookmark gives in Cheat Mode: NEI gives the bookmark's own amount, or the Stack Controls amount
-     * when it has none. A bookmark without an amount is saved here as 1 (NEI: 0), so 1 counts as none.
+     * when it has none. A bookmark without an amount is saved as 0 (as 1 up to 1.4.6, so 1 counts as none too).
      */
     private static long cheatAmount(Cell c) {
         long own = amountOf(c);
@@ -2133,7 +2273,41 @@ public final class BookmarkPanel {
             if (row != dragStartRow || oneRow) dragMoved = true;
             if (dragMoved) dragEndRow = row;
             event.setCanceled(true);
-        } else if (reorder != null || moveGroup >= 0) {
+        } else if (reorder != null) {
+            Bookmarks.Page page = Bookmarks.page();
+            buildCells(page);
+            Cell target = reorderTargetAt(event.getMouseX(), event.getMouseY());
+            if (target == null || target.entry() == reorder) {
+                lastReorderSwap = null;
+            } else if (!isCollapsed(page, target.groupId()) && !swappedOver(target)) {
+                if (reorderRecipe != null) {
+                    int over = target.entry().groupId;
+                    Set<String> moving = family(page, reorder.groupId, reorderRecipe);
+                    boolean inSelf = target.entry().isRecipe() && over == reorder.groupId && moving.contains(target.entry().recipeId);
+                    // a group that has the same recipe: only a drop there merges the two, passing over it must not
+                    boolean twin = over != reorder.groupId && moving.stream().anyMatch(r -> Bookmarks.existsRecipe(page, r, over));
+                    if (inSelf) {
+                        lastReorderSwap = null;
+                    } else if (!twin) {
+                        moveRecipeTo(page, reorder, reorderRecipe, target.entry(), target.recipe());
+                        lastReorderSwap = target.entry();
+                        lastReorderRecipe = target.recipe();
+                        page.normalize();
+                    }
+                } else {
+                    int to = page.entries.indexOf(target.entry());
+                    page.entries.remove(reorder);
+                    reorder.groupId = target.groupId();
+                    page.entries.add(Math.min(to, page.entries.size()), reorder);
+                    lastReorderSwap = target.entry();
+                    page.normalize();
+                }
+            }
+            event.setCanceled(true);
+        } else if (moveGroup >= 0) {
+            Bookmarks.Page page = Bookmarks.page();
+            buildCells(page);
+            moveGroupLive(page, moveGroup, clampRow(event.getMouseY()));
             event.setCanceled(true);
         } else if (pressed != null && pressedButton == 0) {
             // a left press on a bookmark that moves on is a drag out of the panel (onto another mod's ghost slot)
@@ -2182,7 +2356,7 @@ public final class BookmarkPanel {
         } else if (reorder != null) {
             buildCells(page);
             Cell target = cellAt(event.getMouseX(), event.getMouseY());
-            if (target != null && target.entry() != reorder && !isCollapsed(page, target.groupId())) {
+            if (target != null && target.entry() != reorder && !isCollapsed(page, target.groupId()) && !swappedOver(target)) {
                 if (reorderRecipe != null) {
                     moveRecipeTo(page, reorder, reorderRecipe, target.entry(), target.recipe());
                 } else {
@@ -2191,11 +2365,12 @@ public final class BookmarkPanel {
                     reorder.groupId = target.groupId();
                     page.entries.add(Math.min(to, page.entries.size()), reorder);
                 }
-                page.normalize();
-                Bookmarks.save();
             }
+            page.normalize();
+            Bookmarks.save();
             reorder = null;
             reorderRecipe = null;
+            lastReorderSwap = null;
             event.setCanceled(true);
         } else if (pressed != null && event.getButton() == pressedButton) {
             Cell cell = pressed;
@@ -2249,8 +2424,38 @@ public final class BookmarkPanel {
         page.entries.addAll(Math.max(0, Math.min(at, page.entries.size())), block);
     }
 
-    /** NEI's SortableGroup: moves a whole group to where the dragged row is. */
-    private static void moveGroupTo(Bookmarks.Page page, int gid, int targetRow) {
+    /**
+     * Is this what the dragged bookmark just changed places with? A dragged recipe counts every slot of the other recipe:
+     * the slots shift under the cursor, and the next slot of the same recipe would move it straight back.
+     */
+    private static boolean swappedOver(Cell target) {
+        if (lastReorderSwap == null) return false;
+        return target.entry() == lastReorderSwap || reorderRecipe != null && target.recipe() != null
+            && target.recipe().equals(lastReorderRecipe) && target.groupId() == lastReorderSwap.groupId;
+    }
+
+    /** Cell under the cursor for live reorder dragging, falling back to the last cell on the row (or page) past the end. */
+    private static Cell reorderTargetAt(double mx, double my) {
+        Cell direct = cellAt(mx, my);
+        if (direct != null) return direct;
+        if (mx < px + STRIP || mx >= px + STRIP + cols * SLOT || my < gridTop) return null;
+        int rel = (int) ((my - gridTop) / SLOT);
+        if (rel < 0 || rel >= rows) return null;
+        int row = firstRow() + rel;
+        Cell lastOnRow = null;
+        Cell lastVisible = null;
+        int first = firstRow();
+        int last = Math.min(totalRows, first + rows);
+        for (Cell c : cells) {
+            if (c.row() < first || c.row() >= last) continue;
+            lastVisible = c;
+            if (c.row() == row) lastOnRow = c;
+        }
+        return lastOnRow != null ? lastOnRow : lastVisible;
+    }
+
+    /** NEI's SortableGroup: moves a whole group to where the dragged row is (without saving during drag). */
+    private static void moveGroupLive(Bookmarks.Page page, int gid, int targetRow) {
         int fromRow = -1;
         for (Cell c : cells) {
             if (c.groupId() == gid) {
@@ -2260,6 +2465,10 @@ public final class BookmarkPanel {
         }
         if (fromRow < 0 || rowGroup.getOrDefault(targetRow, -1) == gid) return;
         boolean down = targetRow > fromRow;
+        // NEI: past a group of several rows only at its far row, or the two groups change places on every mouse move
+        int over = rowGroup.getOrDefault(targetRow, Bookmarks.NO_GROUP);
+        boolean edge = targetRow == (down ? firstRow() + rows - 1 : firstRow());
+        if (over != Bookmarks.NO_GROUP && !edge && rowGroup.getOrDefault(targetRow + (down ? 1 : -1), -1) == over) return;
         Bookmarks.Entry anchor = null;
         for (Cell c : cells) {
             if (c.row() == targetRow && (anchor == null || down)) anchor = c.entry();
@@ -2278,6 +2487,11 @@ public final class BookmarkPanel {
         }
         page.entries.addAll(Math.max(0, Math.min(at, page.entries.size())), block);
         page.normalize();
+    }
+
+    /** NEI's SortableGroup: moves a whole group to where the dragged row is and saves. */
+    private static void moveGroupTo(Bookmarks.Page page, int gid, int targetRow) {
+        moveGroupLive(page, gid, targetRow);
         Bookmarks.save();
     }
 
