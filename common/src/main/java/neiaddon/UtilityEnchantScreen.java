@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
@@ -106,17 +107,21 @@ public final class UtilityEnchantScreen extends Screen {
         this.entries = out;
     }
 
-    private boolean canApply(Entry e, ItemStack stack) {
+    private boolean canList(Entry e, ItemStack stack) {
         if (stack.isEmpty()) return false;
         if (unlocked) return true;
         if (levelOf(e, stack) > 0) return true;
-        boolean book = stack.is(net.minecraft.world.item.Items.ENCHANTED_BOOK);
-        if (!book && !e.enchantment().value().canEnchant(stack)) return false;
+        if (stack.is(net.minecraft.world.item.Items.ENCHANTED_BOOK)) return true;
+        return e.enchantment().value().canEnchant(stack);
+    }
+
+    private boolean conflicts(Entry e, ItemStack stack) {
+        if (unlocked || stack.isEmpty() || levelOf(e, stack) > 0) return false;
         ItemEnchantments existing = stack.getOrDefault(enchComponent(stack), ItemEnchantments.EMPTY);
         for (Holder<Enchantment> other : existing.keySet()) {
-            if (!Enchantment.areCompatible(e.enchantment(), other)) return false;
+            if (!Enchantment.areCompatible(e.enchantment(), other)) return true;
         }
-        return true;
+        return false;
     }
 
     private static net.minecraft.core.component.DataComponentType<ItemEnchantments> enchComponent(ItemStack stack) {
@@ -128,21 +133,60 @@ public final class UtilityEnchantScreen extends Screen {
         return stack.getOrDefault(enchComponent(stack), ItemEnchantments.EMPTY).getLevel(e.enchantment());
     }
 
+    private static ItemStack toggleEnchantment(ItemStack stack, Entry e, int lvl) {
+        ItemStack copy = stack.copy();
+        var comp = enchComponent(copy);
+        ItemEnchantments.Mutable mut = new ItemEnchantments.Mutable(copy.getOrDefault(comp, ItemEnchantments.EMPTY));
+        if (mut.getLevel(e.enchantment()) > 0) mut.set(e.enchantment(), 0);
+        else mut.set(e.enchantment(), lvl);
+        copy.set(comp, mut.toImmutable());
+        return copy;
+    }
+
+    static boolean hasCheatPerm(Minecraft mc) {
+        if (mc.player == null) return false;
+        return mc.player.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER);
+    }
+
+    static void drawItemTooltip(GuiGraphicsExtractor g, Font font, ItemStack stack, int mx, int my) {
+        if (stack.isEmpty()) return;
+        Minecraft mc = Minecraft.getInstance();
+        List<Component> lines = Screen.getTooltipFromItem(mc, stack);
+        if (lines.isEmpty()) return;
+        List<net.minecraft.util.FormattedCharSequence> seq = new ArrayList<>(lines.size());
+        for (Component line : lines) seq.add(line.getVisualOrderText());
+        g.setTooltipForNextFrame(font, seq, mx, my);
+    }
+
     private void apply(Entry e) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return;
         ItemStack stack = mc.player.getInventory().getItem(selectedSlot);
         if (stack.isEmpty()) return;
         if (mc.player.isCreative() && mc.gameMode != null) {
-            ItemStack copy = stack.copy();
-            var comp = enchComponent(copy);
-            ItemEnchantments.Mutable mut = new ItemEnchantments.Mutable(copy.getOrDefault(comp, ItemEnchantments.EMPTY));
-            if (mut.getLevel(e.enchantment()) > 0) mut.set(e.enchantment(), 0);
-            else mut.set(e.enchantment(), level);
-            copy.set(comp, mut.toImmutable());
+            ItemStack copy = toggleEnchantment(stack, e, level);
             int menuSlot = selectedSlot < 9 ? 36 + selectedSlot : selectedSlot;
             mc.gameMode.handleCreativeModeItemAdd(copy, menuSlot);
             mc.player.getInventory().setItem(selectedSlot, copy);
+        } else if (mc.getSingleplayerServer() != null && hasCheatPerm(mc)) {
+            int slot = selectedSlot;
+            int lvl = level;
+            java.util.UUID uuid = mc.player.getUUID();
+            ItemStack clientCopy = toggleEnchantment(stack, e, lvl);
+            mc.player.getInventory().setItem(slot, clientCopy);
+            var server = mc.getSingleplayerServer();
+            server.execute(() -> {
+                var sp = server.getPlayerList().getPlayer(uuid);
+                if (sp == null) return;
+                ItemStack srvStack = sp.getInventory().getItem(slot);
+                if (srvStack.isEmpty()) return;
+                var reg = server.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+                var srvHolder = reg.get(net.minecraft.resources.ResourceKey.create(Registries.ENCHANTMENT, e.id())).orElse(null);
+                if (srvHolder == null) return;
+                Entry srvEntry = new Entry(e.id(), e.name(), srvHolder);
+                sp.getInventory().setItem(slot, toggleEnchantment(srvStack, srvEntry, lvl));
+                sp.inventoryMenu.broadcastChanges();
+            });
         } else if (selectedSlot < 9) {
             mc.player.getInventory().setSelectedSlot(selectedSlot);
             if (mc.getConnection() != null) mc.getConnection().send(new ServerboundSetCarriedItemPacket(selectedSlot));
@@ -170,7 +214,7 @@ public final class UtilityEnchantScreen extends Screen {
         if (unlocked || stack.isEmpty()) return entries;
         List<Entry> out = new ArrayList<>();
         for (Entry e : entries) {
-            if (canApply(e, stack)) out.add(e);
+            if (canList(e, stack)) out.add(e);
         }
         return out;
     }
@@ -224,19 +268,20 @@ public final class UtilityEnchantScreen extends Screen {
                 Entry e = vis.get(i);
                 int existingLvl = levelOf(e, selStack);
                 boolean active = existingLvl > 0;
-                boolean hover = mouseX >= lx + 1 && mouseX < lx + 1 + rowW && mouseY >= y && mouseY < y + ROW_H
+                boolean disabled = !active && conflicts(e, selStack);
+                boolean hover = !disabled && mouseX >= lx + 1 && mouseX < lx + 1 + rowW && mouseY >= y && mouseY < y + ROW_H
                     && mouseY >= ly + 1 && mouseY < ly + LIST_H - 1;
                 int rx = lx + 1;
-                int bg = active ? 0xFFC97CC2 : hover ? 0xFFC2AB82 : 0xFFA99473;
-                int topBevel = active ? 0xFFE6A5E0 : 0xFFD6C3A3;
-                int botBevel = active ? 0xFF7B4376 : 0xFF6B593F;
+                int bg = active ? 0xFFC97CC2 : disabled ? 0xFF5A4E3C : hover ? 0xFFC2AB82 : 0xFFA99473;
+                int topBevel = active ? 0xFFE6A5E0 : disabled ? 0xFF756750 : 0xFFD6C3A3;
+                int botBevel = active ? 0xFF7B4376 : disabled ? 0xFF3B3226 : 0xFF6B593F;
                 g.fill(rx, y, rx + rowW, y + ROW_H, bg);
                 g.fill(rx, y, rx + rowW, y + 1, topBevel);
                 g.fill(rx, y + ROW_H - 1, rx + rowW, y + ROW_H, botBevel);
                 String label = e.name() + " " + roman(active ? existingLvl : level);
                 int tw = font.width(label);
                 float maxW = rowW - 6f;
-                int color = active || hover ? 0xFFFFFF55 : 0xFF4C3D28;
+                int color = active || hover ? 0xFFFFFF80 : disabled ? 0xFF407F10 : 0xFF685E4A;
                 boolean shadow = active;
                 if (tw > maxW && tw > 0) {
                     float scale = maxW / tw;
@@ -261,6 +306,11 @@ public final class UtilityEnchantScreen extends Screen {
         g.fill(sbx, thumbY, sbx + BAR_W, thumbY + thumbH, 0xFF808080);
         g.fill(sbx, thumbY, sbx + BAR_W - 1, thumbY + thumbH - 1, 0xFFC0C0C0);
 
+        ItemStack hoveredStack = ItemStack.EMPTY;
+        if (!selStack.isEmpty() && mouseX >= ox + 23 && mouseX < ox + 41 && mouseY >= oy + 45 && mouseY < oy + 63) {
+            hoveredStack = selStack;
+        }
+
         for (int r = 0; r < 3; r++) {
             for (int c = 0; c < 9; c++) {
                 int slotIdx = 9 + r * 9 + c;
@@ -272,6 +322,7 @@ public final class UtilityEnchantScreen extends Screen {
                     if (!s.isEmpty()) {
                         FluidStacks.item(g, s, sx + 1, sy + 1);
                         g.itemDecorations(font, s, sx + 1, sy + 1, null);
+                        if (mouseX >= sx && mouseX < sx + 18 && mouseY >= sy && mouseY < sy + 18) hoveredStack = s;
                     }
                 }
             }
@@ -285,9 +336,11 @@ public final class UtilityEnchantScreen extends Screen {
                 if (!s.isEmpty()) {
                     FluidStacks.item(g, s, sx + 1, sy + 1);
                     g.itemDecorations(font, s, sx + 1, sy + 1, null);
+                    if (mouseX >= sx && mouseX < sx + 18 && mouseY >= sy && mouseY < sy + 18) hoveredStack = s;
                 }
             }
         }
+        drawItemTooltip(g, font, hoveredStack, mouseX, mouseY);
     }
 
     @Override
@@ -332,8 +385,12 @@ public final class UtilityEnchantScreen extends Screen {
             int idx = (int) ((my - ly + s.scroll) / ROW_H);
             List<Entry> vis = s.visibleEntries();
             if (idx >= 0 && idx < vis.size()) {
+                Entry clicked = vis.get(idx);
+                Minecraft mc = Minecraft.getInstance();
+                ItemStack selStack = mc.player != null ? mc.player.getInventory().getItem(s.selectedSlot) : ItemStack.EMPTY;
+                if (s.conflicts(clicked, selStack)) return;
                 ConfigButton.clickSound();
-                s.apply(vis.get(idx));
+                s.apply(clicked);
             }
             return;
         }

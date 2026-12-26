@@ -1029,9 +1029,9 @@ public final class BookmarkPanel {
         endAppear();
         drawBorders(g, page, first, last);
 
-        // tooltips (none while an item on the cursor would be deleted: that prompt is drawn instead)
-        if (HeldItemDelete.active(McCompat.screen(), mx, my)) {
-            // see HeldItemDelete
+        // tooltips (none while an item on the cursor would be deleted or while Item Subsets is under the mouse)
+        if (HeldItemDelete.active(McCompat.screen(), mx, my) || Subsets.contains(mx, my)) {
+            // see HeldItemDelete / Subsets
         } else if (reorder != null) {
             g.nextStratum();
             if (reorder.isBee()) Bees.draw(g, reorder.itemId(), mx - 8, my - 8);
@@ -1358,24 +1358,22 @@ public final class BookmarkPanel {
         return new GroupTip(tip, sections);
     }
 
-    /** #88: ingredients / missing items in a plain (non-chain) group, matching GTNH NEI's Shift/non-Shift sections. */
+    /** #88: missing items / ingredients when holding Shift over a plain (non-chain) group or the top bar. */
     private static List<Section> plainGroupMissingSections(Bookmarks.Page page, int gid) {
+        if (!shift()) return List.of();
         Map<String, Object[]> wanted = new LinkedHashMap<>();
         for (Bookmarks.Entry e : page.entries) {
-            if (e.groupId != gid || e.isBee() || e.key == null || e.type == ChainItem.Type.INGREDIENT || e.amount <= 0) continue;
+            if (e.groupId != gid || e.isBee() || e.key == null || e.type == ChainItem.Type.INGREDIENT) continue;
             String id = e.itemId();
             if (id == null) continue;
+            long qty = Math.max(1L, e.amount);
             Object[] slot = wanted.computeIfAbsent(id, k -> new Object[] { e.key.sample, 0L });
-            slot[1] = (Long) slot[1] + e.amount;
+            slot[1] = (Long) slot[1] + qty;
         }
         if (wanted.isEmpty()) return List.of();
         boolean vertical = AddonConfig.BM_TIP_VERTICAL.get();
         int maxRows = vertical ? verticalMaxRows() : tipRows();
         int namedRows = vertical ? verticalNamedRows(maxRows) : 0;
-        if (!shift()) {
-            List<Map.Entry<String, Object[]>> all = new ArrayList<>(wanted.entrySet());
-            return List.of(sectionOf(Lang.get("neiaddon.tree.items.ingredients"), "§e", all, maxRows, namedRows, 0));
-        }
         Map<String, Long> have = inventoryCounts();
         List<Map.Entry<String, Object[]>> missing = new ArrayList<>();
         List<Map.Entry<String, Object[]>> available = new ArrayList<>();
@@ -1908,6 +1906,7 @@ public final class BookmarkPanel {
     static void onMousePressed(ScreenEvent.MouseButtonPressed.Pre event) {
         Screen screen = event.getScreen();
         if (!applies(screen)) return;
+        if (Subsets.contains(event.getMouseX(), event.getMouseY())) return;
         // a new press starts over (the release of an earlier one may have gone elsewhere)
         pressed = null;
         if (draggingOut) {
