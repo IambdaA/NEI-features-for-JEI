@@ -34,6 +34,7 @@ public final class Keys {
     public static final int F = GLFW.GLFW_KEY_F;
     public static final int G = GLFW.GLFW_KEY_G;
     public static final int L = GLFW.GLFW_KEY_L;
+    public static final int P = GLFW.GLFW_KEY_P;
     public static final int R = GLFW.GLFW_KEY_R;
     public static final int S = GLFW.GLFW_KEY_S;
     public static final int T = GLFW.GLFW_KEY_T;

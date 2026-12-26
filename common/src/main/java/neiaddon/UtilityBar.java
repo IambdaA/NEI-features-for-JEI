@@ -6,20 +6,29 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import neiaddon.event.ClientTickEvent;
 import neiaddon.event.EventPriority;
 import neiaddon.event.ScreenEvent;
 import neiaddon.event.SubscribeEvent;
+import neiaddon.platform.ClientPlatform;
 
 /**
- * NEI's utility buttons: a row of icon buttons above the bookmark panel (time of day, rain, heal, game mode). They show in
- * Utility Mode (the ones picked in the settings) and in Cheat Mode (all of them), never in Recipe Mode. Each one sends the
- * command that does it, so the server's permissions apply. NEI's delete and magnet buttons need NEI's server side and are
- * not here.
+ * NEI's utility buttons: a row of icon buttons above the bookmark panel (time of day, rain, heal, delete, magnet,
+ * game mode, enchanting, potions). They show in Utility Mode (the ones picked in the settings) and in Cheat Mode (all
+ * of them), never in Recipe Mode. Each one uses vanilla commands or client-side screens so it works without a server mod.
  *
  * <p>
  * Ported from GTNH NotEnoughItems (LGPL-3.0-or-later); the icons are NEI's {@code nei_sprites.png}.
@@ -36,8 +45,10 @@ final class UtilityBar {
 
     enum Kind {
 
+        DELETE(288, 24),
         RAIN(240, 24),
         GAMEMODE(264, 24),
+        MAGNET(360, 48),
         DAWN(264, 48),
         NOON(240, 48),
         DUSK(288, 48),
@@ -56,10 +67,15 @@ final class UtilityBar {
     /** The game mode icons: creative C and adventure A. */
     static final int[] CREATIVE_ICON = { 264, 24 };
     static final int[] ADVENTURE_ICON = { 336, 24 };
+    private static final int[] MAGNET_ON_ICON = { 360, 72 };
 
     private record Button(Kind kind, int x, int y) {}
 
     private static final List<Button> buttons = new ArrayList<>();
+    private static boolean deleteMode;
+    private static boolean magnetMode;
+    private static int magnetTicks;
+    private static Screen lastScreen;
 
     private UtilityBar() {}
 
@@ -70,6 +86,8 @@ final class UtilityBar {
         return switch (kind) {
             case RAIN -> all || AddonConfig.UTIL_RAIN.get();
             case HEAL -> all || AddonConfig.UTIL_HEAL.get();
+            case DELETE -> all || AddonConfig.UTIL_DELETE.get();
+            case MAGNET -> all || AddonConfig.UTIL_MAGNET.get();
             case GAMEMODE -> (all || AddonConfig.UTIL_GAMEMODE.get()) && cycle().size() > 1;
             default -> all || AddonConfig.UTIL_TIME.get();
         };
@@ -119,19 +137,44 @@ final class UtilityBar {
         return Minecraft.getInstance().level != null && Minecraft.getInstance().level.isRaining();
     }
 
-    /** NEI draws a button of an active state (raining, not in survival) like a hovered one. */
+    /** NEI draws a button of an active state (raining, delete, magnet, not in survival) like a hovered one. */
     private static boolean active(Kind kind) {
         return switch (kind) {
             case RAIN -> raining();
+            case DELETE -> deleteMode;
+            case MAGNET -> magnetMode;
             case GAMEMODE -> !current().equals("survival");
             default -> false;
         };
     }
 
-    private static void press(Kind kind) {
+    private static void press(Screen screen, Kind kind, int button) {
         switch (kind) {
             case RAIN -> UtilityCommands.run(raining() ? "weather clear" : "weather rain");
             case GAMEMODE -> UtilityCommands.run("gamemode " + next());
+            case DELETE -> {
+                Minecraft mc = Minecraft.getInstance();
+                AbstractContainerMenu menu = screen instanceof AbstractContainerScreen<?> c ? c.getMenu()
+                    : mc.player != null ? mc.player.containerMenu : null;
+                if (menu != null && !menu.getCarried().isEmpty()) {
+                    ItemStack carried = menu.getCarried();
+                    if (McCompat.shift()) {
+                        String id = BuiltInRegistries.ITEM.getKey(carried.getItem()).toString();
+                        HeldItemDelete.deleteHeld(screen, menu, 0);
+                        UtilityCommands.run("clear @s " + id);
+                    } else {
+                        HeldItemDelete.deleteHeld(screen, menu, button == 1 ? 1 : 0);
+                    }
+                } else if (McCompat.shift()) {
+                    UtilityCommands.run("clear @s");
+                } else if (button == 0 && !(screen instanceof CreativeModeInventoryScreen)) {
+                    deleteMode = !deleteMode;
+                }
+            }
+            case MAGNET -> {
+                magnetMode = !magnetMode;
+                magnetTicks = 0;
+            }
             case DAWN -> UtilityCommands.run("time set 0");
             case NOON -> UtilityCommands.run("time set 6000");
             case DUSK -> UtilityCommands.run("time set 12000");
@@ -141,6 +184,19 @@ final class UtilityBar {
                 UtilityCommands.run("effect give @s minecraft:saturation 1 10 true");
             }
         }
+    }
+
+    private static String slotName(Player player, Slot slot) {
+        if (slot.container != player.getInventory()) return null;
+        int i = slot.getContainerSlot();
+        if (i >= 0 && i < 9) return "hotbar." + i;
+        if (i >= 9 && i < 36) return "inventory." + (i - 9);
+        if (i == 36) return "armor.feet";
+        if (i == 37) return "armor.legs";
+        if (i == 38) return "armor.chest";
+        if (i == 39) return "armor.head";
+        if (i == 40) return "weapon.offhand";
+        return null;
     }
 
     /** A game mode's name as a player reads it ({@code mode} is the command's word). */
@@ -154,6 +210,20 @@ final class UtilityBar {
             case RAIN -> List.of(Lang.get(raining() ? "neiaddon.utilitybar.rain_off" : "neiaddon.utilitybar.rain_on"));
             case GAMEMODE -> List.of(Lang.get("neiaddon.utilitybar.gamemode_current", modeName(current())),
                 "§7" + Lang.get("neiaddon.utilitybar.gamemode_next", modeName(next())));
+            case DELETE -> {
+                Minecraft mc = Minecraft.getInstance();
+                Screen s = McCompat.screen();
+                AbstractContainerMenu menu = s instanceof AbstractContainerScreen<?> c ? c.getMenu()
+                    : mc.player != null ? mc.player.containerMenu : null;
+                if (menu != null && !menu.getCarried().isEmpty()) {
+                    String name = menu.getCarried().getHoverName().getString();
+                    yield List.of(Lang.get(McCompat.shift() ? "neiaddon.utilitybar.delete_all_item" : "neiaddon.utilitybar.delete_item", name));
+                }
+                if (McCompat.shift()) yield List.of(Lang.get("neiaddon.utilitybar.delete_clear_all"));
+                yield List.of(Lang.get(deleteMode ? "neiaddon.utilitybar.delete_on" : "neiaddon.utilitybar.delete_off"),
+                    "§7" + Lang.get("neiaddon.utilitybar.delete_hint"));
+            }
+            case MAGNET -> List.of(Lang.get(magnetMode ? "neiaddon.utilitybar.magnet_on" : "neiaddon.utilitybar.magnet_off"));
             case DAWN -> List.of(Lang.get("neiaddon.utilitybar.time_dawn"));
             case NOON -> List.of(Lang.get("neiaddon.utilitybar.time_noon"));
             case DUSK -> List.of(Lang.get("neiaddon.utilitybar.time_dusk"));
@@ -167,6 +237,7 @@ final class UtilityBar {
             String shown = current().equals("survival") ? next() : current();
             return shown.equals("adventure") ? ADVENTURE_ICON : CREATIVE_ICON;
         }
+        if (kind == Kind.MAGNET && magnetMode) return MAGNET_ON_ICON;
         return new int[] { kind.u, kind.v };
     }
 
@@ -177,6 +248,43 @@ final class UtilityBar {
             if (mx >= b.x() && mx < b.x() + W && my >= b.y() && my < b.y() + H) return b;
         }
         return null;
+    }
+
+    @SubscribeEvent
+    static void onTick(ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        Screen currentScreen = McCompat.screen();
+        if (currentScreen != lastScreen) {
+            lastScreen = currentScreen;
+            deleteMode = false;
+        }
+        if (currentScreen instanceof CreativeModeInventoryScreen) deleteMode = false;
+        if (AddonConfig.CHEAT_MODE.get() == 0 || mc.player == null || mc.level == null) {
+            deleteMode = false;
+            magnetMode = false;
+            return;
+        }
+        if (!magnetMode || mc.isPaused()) return;
+        magnetTicks++;
+        if (magnetTicks < 10) return;
+        magnetTicks = 0;
+        // without the right to use /tp every try is an error in chat, and after about ten seconds a kick for spam
+        if (!mc.player.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER)) {
+            magnetMode = false;
+            return;
+        }
+        boolean hasNearby = false;
+        for (ItemEntity item : mc.level.getEntitiesOfClass(ItemEntity.class, mc.player.getBoundingBox().inflate(16.0, 8.0, 16.0))) {
+            // the same range as the command's selector: the box reaches further in its corners
+            double d = item.distanceToSqr(mc.player);
+            if (d >= 2.25 && d <= 256.0) {
+                hasNearby = true;
+                break;
+            }
+        }
+        if (hasNearby) {
+            UtilityCommands.run("tp @e[type=minecraft:item,distance=1.5..16] @s");
+        }
     }
 
     @SubscribeEvent(priority = EventPriority.LOW)
@@ -221,8 +329,36 @@ final class UtilityBar {
         if (!BookmarkPanel.supports(screen)) return;
         BookmarkPanel.layout(screen);
         Button hit = at(event.getMouseX(), event.getMouseY());
-        if (hit == null) return;
-        event.setCanceled(true);
-        if (event.getButton() == 0) press(hit.kind());
+        if (hit != null) {
+            event.setCanceled(true);
+            if (event.getButton() == 0 || (hit.kind() == Kind.DELETE && event.getButton() == 1)) {
+                ConfigButton.clickSound();
+                press(screen, hit.kind(), event.getButton());
+            }
+            return;
+        }
+        if (!deleteMode || event.getButton() != 0 || !(screen instanceof AbstractContainerScreen<?> container)) return;
+        Slot slot = ClientPlatform.get().hoveredSlot(container);
+        if (slot == null || !slot.hasItem()) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || slot.container != mc.player.getInventory()) return;
+        ItemStack stack = slot.getItem();
+        if (McCompat.shift()) {
+            UtilityCommands.run("clear @s " + BuiltInRegistries.ITEM.getKey(stack.getItem()));
+            event.setCanceled(true);
+        } else if (mc.player.isCreative() && mc.gameMode != null) {
+            if (slot.container != mc.player.getInventory()) return;
+            int c = slot.getContainerSlot();
+            int menuSlot = c >= 0 && c < 9 ? 36 + c : c >= 9 && c < 36 ? c : c == 36 ? 8 : c == 37 ? 7 : c == 38 ? 6 : c == 39 ? 5 : c == 40 ? 45 : -1;
+            if (menuSlot < 0) return;
+            mc.gameMode.handleCreativeModeItemAdd(ItemStack.EMPTY, menuSlot);
+            slot.set(ItemStack.EMPTY);
+            event.setCanceled(true);
+        } else {
+            String named = slotName(mc.player, slot);
+            if (named == null) return;
+            UtilityCommands.run("item replace entity @s " + named + " with minecraft:air");
+            event.setCanceled(true);
+        }
     }
 }
