@@ -140,6 +140,14 @@ public final class Subsets {
         if (rt == null) return;
         Tag root = new Tag("", OTHER);
         List<ListHiding.Entry> all = ListHiding.entries();
+        Set<String> emiVisible = EmiCompat.installed() ? EmiSubsetHiding.visibleKeys(ListHiding::keyOf) : Set.of();
+        if (!emiVisible.isEmpty()) {
+            List<ListHiding.Entry> kept = new ArrayList<>(all.size());
+            for (ListHiding.Entry e : all) {
+                if (!(e.ingredient() instanceof ItemStack) || emiVisible.contains(e.key())) kept.add(e);
+            }
+            all = kept;
+        }
         Set<String> keys = new HashSet<>();
         for (ListHiding.Entry e : all) keys.add(e.key());
         List<Tag> rootTags = new ArrayList<>();
@@ -586,6 +594,29 @@ public final class Subsets {
         return !cols.isEmpty();
     }
 
+    static boolean contains(double mx, double my) {
+        return colAt(mx, my) != null;
+    }
+
+    private static int topClearance(Screen s, int x, int w) {
+        int top = 2;
+        net.minecraft.client.renderer.Rect2i ftb = FtbSidebar.topLeftArea();
+        if (ftb != null && ftb.getX() < x + w && x < ftb.getX() + ftb.getWidth()) {
+            top = Math.max(top, ftb.getY() + ftb.getHeight() + 2);
+        }
+        for (net.minecraft.client.renderer.Rect2i r : ScreenAreas.widgets(s)) {
+            if (r.getY() < 120 && r.getHeight() < s.height / 2 && r.getX() < x + w && x < r.getX() + r.getWidth()) {
+                top = Math.max(top, r.getY() + r.getHeight() + 2);
+            }
+        }
+        for (net.minecraft.client.renderer.Rect2i r : JeiAreas.exclusions(s)) {
+            if (r.getY() < 120 && r.getHeight() < s.height / 2 && r.getX() < x + w && x < r.getX() + r.getWidth()) {
+                top = Math.max(top, r.getY() + r.getHeight() + 2);
+            }
+        }
+        return top;
+    }
+
     static void close() {
         cols.clear();
         hoverCol = null;
@@ -622,9 +653,12 @@ public final class Subsets {
         }
         if (root == null || root.kids.isEmpty()) return;
         Font font = Minecraft.getInstance().font;
-        Col c = size(font, root, s.height, down ? s.height - edge : edge);
+        int colX = Math.max(2, left);
+        int topMin = down ? edge : topClearance(s, colX, 120);
+        int space = down ? s.height - edge : Math.max(ROW, edge - topMin);
+        Col c = size(font, root, s.height, space);
         c.x = Math.max(2, Math.min(left, s.width - c.w - 2));
-        c.y = down ? edge : edge - c.h;
+        c.y = down ? edge : Math.max(topMin, edge - c.h);
         rightSide = left < s.width / 2;
         cols.add(c);
         owner = s;
@@ -648,15 +682,19 @@ public final class Subsets {
 
     private static Col childColumn(Screen s, Col parent, int index, Tag tag) {
         Font font = Minecraft.getInstance().font;
-        Col c = size(font, tag, s.height, s.height);
+        int estW = Math.max(TAB_WIDTH_MIN, 120);
         int rowY = parent.y + (index - parent.scroll) * ROW;
         int rx = parent.x + parent.w;
-        int lx = parent.x - c.w;
+        int lx = parent.x - estW;
+        int topMin = downward ? 2 : topClearance(s, rightSide && rx + estW <= s.width ? rx : Math.max(0, lx), estW);
+        Col c = size(font, tag, s.height, Math.max(ROW, s.height - topMin));
+        rx = parent.x + parent.w;
+        lx = parent.x - c.w;
         boolean rightFits = rx + c.w <= s.width;
         boolean leftFits = lx >= 0;
         if (rightSide) c.x = rightFits ? rx : leftFits ? lx : Math.max(0, s.width - c.w);
         else c.x = leftFits ? lx : rightFits ? rx : 0;
-        c.y = Math.max(0, Math.min(rowY, s.height - c.h));
+        c.y = Math.max(topMin, Math.min(rowY, s.height - c.h));
         return c;
     }
 
@@ -742,13 +780,23 @@ public final class Subsets {
         else entryClick(c.tag.entries.get(index - c.tag.kids.size()), button);
     }
 
+    private static void setFilter(String text) {
+        if (EmiCompat.installed()) {
+            EmiCompat.setSearchText(text);
+            return;
+        }
+        if (Calculator.runtime != null) {
+            Calculator.runtime.getIngredientFilter().setFilterText(text);
+        }
+    }
+
     private static void tagClick(Tag t, int button) {
+        ConfigButton.clickSound();
         long now = System.currentTimeMillis();
         if (emiFailed()) {
             // no hiding under EMI: a left click on a mod sets EMI's search to it, the other clicks do nothing
-            if (button == 0 && t.kind == MOD && t.ns != null && Calculator.runtime != null) {
-                Calculator.runtime.getIngredientFilter()
-                    .setFilterText("@" + t.ns);
+            if (button == 0 && t.kind == MOD && t.ns != null) {
+                setFilter("@" + t.ns);
                 close();
             }
             return;
@@ -761,9 +809,8 @@ public final class Subsets {
             String text = null;
             if (t.kind == MOD && t.ns != null) text = "@" + t.ns;
             else if (t.kind == TAB && !EmiCompat.installed()) text = "\"%" + t.name.replace("\"", "") + "\"";
-            if (text != null && Calculator.runtime != null) {
-                Calculator.runtime.getIngredientFilter()
-                    .setFilterText(text);
+            if (text != null) {
+                setFilter(text);
                 close();
             }
             return;
@@ -779,6 +826,7 @@ public final class Subsets {
     }
 
     private static void entryClick(ListHiding.Entry e, int button) {
+        ConfigButton.clickSound();
         if (McCompat.ctrl()) {
             if (BookmarkPanel.canGive() && e.ingredient() instanceof ItemStack s) {
                 JeiGive.give(s.copy(), button == 0 ? Math.max(1, s.getMaxStackSize()) : 1);
@@ -787,9 +835,8 @@ public final class Subsets {
         }
         if (button == 0 && McCompat.shift()) {
             String name = nameOf(e);
-            if (name != null && Calculator.runtime != null) {
-                Calculator.runtime.getIngredientFilter()
-                    .setFilterText(name);
+            if (name != null) {
+                setFilter(name);
                 close();
             }
             return;
@@ -844,7 +891,7 @@ public final class Subsets {
         Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.identity();
-        pose.translateZ(300f);
+        pose.translateZ(400f);
         try {
             Font font = Minecraft.getInstance().font;
             for (Col c : cols) drawColumn(g, font, c);

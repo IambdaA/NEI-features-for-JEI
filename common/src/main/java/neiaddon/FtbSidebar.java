@@ -173,6 +173,12 @@ public final class FtbSidebar {
         }
     }
 
+    /** FTB's sidebar area when it is still sitting in the top-left corner, or null. */
+    static Rect2i topLeftArea() {
+        if (failed || !resolved || moved) return null;
+        return drawn();
+    }
+
     /** The visible buttons of FTB's groups, in drawing order, and how many groups (rows) and buttons per group (columns) FTB draws. */
     private static List<Object> visibleButtons(int[] colsRows) throws ReflectiveOperationException {
         List<Object> out = new java.util.ArrayList<>();

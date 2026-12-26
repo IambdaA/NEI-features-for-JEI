@@ -39,6 +39,16 @@ public final class HeldItemDelete {
         return EmiCompat.installed() ? JeiGive.cheatingForClicks() : BookmarkPanel.canGive();
     }
 
+    /** Whether the point is inside EMI's item index column, including its top "Page X of Y" bar, excluding QuantityField. */
+    static boolean overEmiIndex(Screen s, double mx, double my) {
+        if (!EmiCompat.installed() || s == null || ScreenAreas.othersAt(s, mx, my) || Subsets.contains(mx, my)) return false;
+        Rect2i emi = EmiCompat.indexArea();
+        if (emi == null) return false;
+        if (QuantityField.visible(s) && mx >= QuantityField.x(s) && mx < QuantityField.x(s) + QuantityField.width(s)
+            && my >= QuantityField.y(s) && my < QuantityField.y(s) + 20) return false;
+        return mx >= emi.getX() && mx < emi.getX() + emi.getWidth() && my >= 0 && my < emi.getY() + emi.getHeight();
+    }
+
     /** Is a click at the point a delete? */
     static boolean active(Screen s, double mx, double my) {
         if (s == null || RecipeHearts.isRecipesScreen(s) || Calculator.runtime == null) return false;
@@ -47,6 +57,8 @@ public final class HeldItemDelete {
             .isEmpty() || !deleteAllowed()) return false;
         // the panel first: its layout already made room for other mods' areas (all but the very big ones)
         if (BookmarkPanel.contains(s, mx, my)) return true;
+        // EMI's item index (including its top page bar)
+        if (overEmiIndex(s, mx, my)) return true;
         // another mod's tab or button over JEI's list (Sophisticated Storage's crafting upgrade, for one), or the
         // screen's own window and slots, takes the click: the item goes there, it is never deleted
         if (ScreenAreas.othersAt(s, mx, my)) return false;

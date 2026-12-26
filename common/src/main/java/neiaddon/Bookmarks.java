@@ -253,6 +253,8 @@ public final class Bookmarks {
             }
             // NEI: group.collapsedRecipes.removeIf(recipeId -> !recipeState.containsKey(recipeId))
             metas.forEach((id, m) -> m.collapsedRecipes.removeIf(r -> entries.stream().noneMatch(e -> e.sameRecipe(r, id))));
+            // a drag moves items without saving: the chains are worked out again
+            chainCache.clear();
         }
 
         /**
@@ -1583,7 +1585,7 @@ public final class Bookmarks {
     public static void shiftItemAmount(Page page, Entry entry, long shift) {
         // a bee (see Bees) stands for exactly one of itself: its amount is never changed
         if (entry.isBee()) return;
-        entry.amount = shiftMultiplier(entry.amount, shift, 1);
+        entry.amount = shiftMultiplier(entry.amount, shift, 0);
         saveSoon();
     }
 
@@ -1613,7 +1615,7 @@ public final class Bookmarks {
         List<Entry> items = new ArrayList<>();
         long gcd = 0;
         for (Entry e : page.entries) {
-            if (e.groupId == groupId && !e.isBee()) {
+            if (e.groupId == groupId && !e.isBee() && e.amount > 0) {
                 items.add(e);
                 gcd = gcd(gcd, e.amount);
             }

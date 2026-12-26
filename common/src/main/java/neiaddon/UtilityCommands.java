@@ -13,6 +13,11 @@ final class UtilityCommands {
         ClientPacketListener connection = Minecraft.getInstance()
             .getConnection();
         if (connection == null) return;
+        // the packet holds 256 characters: a longer command fails while it is sent and drops the connection
+        if (command.length() > 256) {
+            NeiAddon.LOGGER.warn("Command not sent, it is longer than 256 characters: {}", command);
+            return;
+        }
         connection.sendCommand(command);
     }
 }

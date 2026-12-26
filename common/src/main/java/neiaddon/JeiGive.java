@@ -238,13 +238,19 @@ public final class JeiGive {
             return;
         }
         ItemStack stack = emiSidebarStackUnderMouse();
-        if (stack.isEmpty()) return;
         boolean used;
         if (held.isEmpty()) {
+            if (stack.isEmpty()) return;
             used = button == 2
                 ? giveCursor(stack, 1)
                 : give(stack, button == 0 ? QuantityField.scrollMultiplier(stack) : 1, true);
         } else {
+            if (stack.isEmpty()) {
+                Minecraft mc = Minecraft.getInstance();
+                double mx = mc.mouseHandler.xpos() * mc.getWindow().getGuiScaledWidth() / mc.getWindow().getScreenWidth();
+                double my = mc.mouseHandler.ypos() * mc.getWindow().getGuiScaledHeight() / mc.getWindow().getScreenHeight();
+                if (!HeldItemDelete.overEmiIndex(screen, mx, my)) return;
+            }
             used = HeldItemDelete.deleteHeld(screen, container.getMenu(), button);
         }
         if (!used) return;

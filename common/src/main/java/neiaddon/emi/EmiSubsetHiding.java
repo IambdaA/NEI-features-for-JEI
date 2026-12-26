@@ -46,6 +46,26 @@ public final class EmiSubsetHiding {
         return failed;
     }
 
+    /** Keys of all item stacks currently visible in EMI's base filtered list (excludes EMI-blacklisted items). */
+    public static Set<String> visibleKeys(Function<ItemStack, String> keyer) {
+        if (failed || keyer == null) return Set.of();
+        try {
+            init();
+            List<EmiStack> src = base != null ? base : list();
+            if (src == null || src.isEmpty()) return Set.of();
+            Set<String> out = new java.util.HashSet<>(src.size());
+            for (EmiStack s : src) {
+                ItemStack item = s.getItemStack();
+                if (item == null || item.isEmpty()) continue;
+                String key = keyer.apply(item);
+                if (key != null && !key.isEmpty()) out.add(key);
+            }
+            return out;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return Set.of();
+        }
+    }
+
     /**
      * Hides the item stacks whose key is in {@code hiddenKeys} from EMI's list. {@code keyOf} gives an item stack's key the
      * way {@code ListHiding} does. Nothing is written when the hidden keys and EMI's list are unchanged.

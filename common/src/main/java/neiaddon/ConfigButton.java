@@ -66,13 +66,14 @@ public final class ConfigButton {
         }
         int mode = Math.max(0, Math.min(AddonConfig.CHEAT_MODE.get(), 2));
         ChatFormatting color = mode == 1 ? ChatFormatting.GOLD : mode == 2 ? ChatFormatting.RED : ChatFormatting.WHITE;
-        return List.of(Lang.text(TIPS[0])
+        String title = EmiCompat.installed() ? "neiaddon.configbutton.tip_options_emi" : TIPS[0];
+        return List.of(Lang.text(title)
             .getVisualOrderText(),
             Lang.text(MODES[mode])
                 .withStyle(color)
                 .getVisualOrderText(),
             Lang.text("neiaddon.configbutton.cycle_hint")
-                .withStyle(color)
+                .withStyle(ChatFormatting.GRAY)
                 .getVisualOrderText());
     }
 
@@ -349,18 +350,19 @@ public final class ConfigButton {
         pose.popMatrix();
     }
 
-    /** NEI's bookmark button icon (nei_sprites.png, 32 x 32 at x 32, y 72), drawn at half size like the wrench. */
+    /** NEI's bookmark button icon (nei_sprites.png, 32 x 32 at y 72: x 0 plus when hidden, x 32 minus when visible). */
     private static void bookmarkIcon(GuiGraphics g, int x, int y, int size) {
+        float u = BookmarkPanel.isHidden() ? 0f : 32f;
         Pose pose = Pose.of(g);
         pose.pushMatrix();
         pose.translate(x + (size - 16) / 2, y + (size - 16) / 2);
         pose.scale(0.5f, 0.5f);
-        g.blit(SPRITES, 0, 0, 32f, 72f, 32, 32, 512, 512);
+        g.blit(SPRITES, 0, 0, u, 72f, 32, 32, 512, 512);
         pose.popMatrix();
     }
 
     /** The default button click, as every other button plays it. */
-    private static void clickSound() {
+    static void clickSound() {
         Minecraft.getInstance()
             .getSoundManager()
             .play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
