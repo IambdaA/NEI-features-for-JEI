@@ -154,9 +154,16 @@ public final class CraftablesPanel {
 
     public static void reset() {
         cache.clear();
+        clearWorldCache();
+    }
+
+    /** Forgets the last scan and the menu and player it holds. */
+    static void clearWorldCache() {
+        resultMenu = null;
         job = null;
         results = List.of();
         lastSignature = Integer.MIN_VALUE;
+        hoverIndex = -1;
     }
 
     // ---------------------------------------------------------------- scanning

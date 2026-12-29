@@ -68,6 +68,13 @@ public final class StorageCounts {
 
     private StorageCounts() {}
 
+    static void clearScreenCache() {
+        countedScreen = null;
+        counts = null;
+        exactCounts = null;
+        countedAt = 0;
+    }
+
     /**
      * The amount in the network of the open terminal (millibuckets for a fluid), 0 when the network has none, or -1 when no
      * terminal is open.

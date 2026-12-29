@@ -78,6 +78,10 @@ public class NeiAddonJeiPlugin implements IModPlugin {
     private static long candidateSince, changingSince;
     private static Object lastScreen;
 
+    static void clearScreenCache() {
+        lastScreen = null;
+    }
+
     /**
      * Our areas follow JEI's item list, and JEI moves that list when its toast area (an advancement or recipe toast) joins
      * the same set. Reporting the new areas at once makes JEI lay out again, which moves the list, which moves our areas:
