@@ -77,6 +77,10 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
     /** The buttons drawn in the last frame, with their screen rectangles (the clicks and the tooltip use them). */
     private static final List<Hit> hits = new ArrayList<>();
 
+    static void clearScreenCache() {
+        hits.clear();
+    }
+
     /**
      * One recipe group's buttons: its view, the heart (null when it has none) and its cell. When the recipe has EMI's default
      * button ({@code emiDefault}), the heart is not drawn: EMI's button is the favorite, and the heart only takes the mouse

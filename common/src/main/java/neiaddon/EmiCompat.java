@@ -72,6 +72,9 @@ public final class EmiCompat {
         /** Draws EMI's drop targets of the open screen for a stack (an item, or a fluid carrier) as when EMI's list drags it; true when EMI drew. */
         boolean renderDropTargets(Screen screen, ItemStack stack, GuiGraphics g, int mouseX, int mouseY, float delta);
 
+        /** Clears screen-scoped caches on the EMI side when a screen closes or changes. */
+        default void clearScreenCache() {}
+
         /** EMI's player-set default recipe of the item (a stack; a fluid carrier for a fluid), as the addon's recipe id; null when there is none. EMI's built-in defaults do not count. */
         String defaultRecipe(ItemStack item);
 
@@ -934,6 +937,15 @@ public final class EmiCompat {
                 warnedSearchLeaving = true;
                 NeiAddon.LOGGER.warn("Could not give back the recipes of the recipe search on EMI's recipe screen", e);
             }
+        }
+    }
+
+    static void clearScreenCache() {
+        Hooks h = hooks;
+        if (h != null) {
+            try {
+                h.clearScreenCache();
+            } catch (RuntimeException | LinkageError ignored) {}
         }
     }
 

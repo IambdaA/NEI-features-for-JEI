@@ -1,5 +1,6 @@
 package neiaddon;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -60,7 +61,8 @@ public final class JeiAreas {
 
     // the list column as last seen with items in it, and the screen (and its size) it was on
     private static Rect2i lastList;
-    private static Screen lastListScreen;
+    /** Weak: only compared with the open screen, so the column is still known after a visit to the recipe screen. */
+    private static WeakReference<Screen> lastListScreen = new WeakReference<>(null);
     private static int lastListW, lastListH;
     private static boolean failedNoMatches;
     private static Field toggleStateField;
@@ -70,7 +72,7 @@ public final class JeiAreas {
         Screen s = McCompat.screen();
         if (r.getWidth() > 0 && r.getHeight() > 0) {
             lastList = r;
-            lastListScreen = s;
+            if (lastListScreen.get() != s) lastListScreen = new WeakReference<>(s);
             if (s != null) {
                 lastListW = s.width;
                 lastListH = s.height;
@@ -82,7 +84,7 @@ public final class JeiAreas {
     }
 
     private static Rect2i lastListOn(Screen s) {
-        return s != null && s == lastListScreen && s.width == lastListW && s.height == lastListH ? lastList : null;
+        return s != null && s == lastListScreen.get() && s.width == lastListW && s.height == lastListH ? lastList : null;
     }
 
     /**
@@ -319,7 +321,22 @@ public final class JeiAreas {
 
     /** Forgets the cached {@link #exclusions}, so the next call asks JEI again (a click must see a tab opened just now). */
     static void forgetExclusions() {
+        exclusionScreen = null;
         exclusionStamp = 0;
+        exclusionCache = List.of();
+    }
+
+    /** Clears screen-scoped caches so closed screens cannot stay pinned in memory. */
+    static void clearScreenCache() {
+        forgetExclusions();
+    }
+
+    /** Drops JEI runtime references when the runtime changes or goes away. */
+    static void resetRuntime() {
+        exclusionOwner = null;
+        exclusionMethod = null;
+        failedExclusions = false;
+        clearScreenCache();
     }
 
     /** Is the point inside one of the areas other mods asked JEI to keep free on this screen? */

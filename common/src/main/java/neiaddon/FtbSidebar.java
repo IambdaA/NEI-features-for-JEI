@@ -68,6 +68,14 @@ public final class FtbSidebar {
 
     private FtbSidebar() {}
 
+    static void clearScreenCache() {
+        widget = null;
+        claimed = null;
+        moved = false;
+        dx = 0;
+        dy = 0;
+    }
+
     private static void fail(String what, Throwable e) {
         failed = true;
         NeiAddon.LOGGER.warn("FTB sidebar tweaks turned off, FTB Library differs from what they expect ({})", what, e);

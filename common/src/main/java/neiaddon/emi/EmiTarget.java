@@ -65,6 +65,13 @@ final class EmiTarget implements EmiCompat.RecipeHandle {
     private static final Set<String> notedDebug = new HashSet<>();
     private static final int MAX_NOTED = 4096;
 
+    static void clearScreenCache() {
+        gridScreen = null;
+        gridAnswer = null;
+        handlersScreen = null;
+        handlerCache.clear();
+    }
+
     /** What a fill needs: EMI's handler for the recipe and screen, the inventory, and the craft context. */
     private record Fill(EmiRecipeHandler handler, EmiPlayerInventory inventory, EmiCraftContext context) {}
 

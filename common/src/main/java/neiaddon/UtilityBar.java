@@ -15,6 +15,7 @@ import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -79,6 +80,11 @@ final class UtilityBar {
     private static Screen lastScreen;
 
     private UtilityBar() {}
+
+    static void clearScreenCache() {
+        lastScreen = null;
+        deleteMode = false;
+    }
 
     private static boolean wanted(Kind kind) {
         int mode = AddonConfig.CHEAT_MODE.get();
@@ -368,7 +374,16 @@ final class UtilityBar {
         Slot slot = ClientPlatform.get().hoveredSlot(container);
         if (slot == null || !slot.hasItem()) return;
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || slot.container != mc.player.getInventory()) return;
+        if (mc.player == null) return;
+        if (slot.container != mc.player.getInventory()) {
+            // with something on the cursor, or without the right to delete, the click stays the game's own. Without that right
+            // the server would keep the item on the cursor while this side shows it gone
+            if (!container.getMenu().getCarried().isEmpty()
+                || !mc.player.isCreative() && !UtilityEnchantScreen.hasCheatPerm(mc)) return;
+            event.setCanceled(true);
+            deleteFromContainer(container, slot, McCompat.shift());
+            return;
+        }
         ItemStack stack = slot.getItem();
         if (McCompat.shift()) {
             UtilityCommands.run("clear @s " + BuiltInRegistries.ITEM.getKey(stack.getItem()));
@@ -386,6 +401,38 @@ final class UtilityBar {
             if (named == null) return;
             UtilityCommands.run("item replace entity @s " + named + " with minecraft:air");
             event.setCanceled(true);
+        }
+    }
+
+    /**
+     * Delete mode on a chest, machine or crafting slot ({@code all}: every identical stack, whatever its count, outside the
+     * player's inventory): the stack is picked up and deleted off the cursor the way a held item is (see {@link HeldItemDelete}).
+     * Only from a slot that could take it back: picking up a crafting result would craft it, and an output or a slot
+     * that only shows an item keeps what it has.
+     */
+    private static void deleteFromContainer(AbstractContainerScreen<?> screen, Slot clicked, boolean all) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.gameMode == null) return;
+        AbstractContainerMenu menu = screen.getMenu();
+        // a copy: the clicked slot empties. Same item and same data, so an enchanted or renamed one is left alone
+        ItemStack wanted = clicked.getItem()
+            .copy();
+        List<Slot> targets = !all ? List.of(clicked)
+            : menu.slots.stream()
+                .filter(s -> s.container != mc.player.getInventory() && ItemStack.isSameItemSameComponents(s.getItem(), wanted))
+                .toList();
+        for (Slot slot : targets) {
+            int index = menu.slots.indexOf(slot);
+            if (index < 0 || !slot.hasItem() || CraftSlots.isResult(slot) || !slot.mayPickup(mc.player)
+                || !slot.mayPlace(slot.getItem())) continue;
+            mc.gameMode.handleInventoryMouseClick(menu.containerId, index, 0, ClickType.PICKUP, mc.player);
+            if (menu.getCarried()
+                .isEmpty()) continue;
+            if (!HeldItemDelete.deleteHeld(screen, menu, 0)) {
+                // no JEI on the server: the stack goes back where it was
+                mc.gameMode.handleInventoryMouseClick(menu.containerId, index, 0, ClickType.PICKUP, mc.player);
+                return;
+            }
         }
     }
 }

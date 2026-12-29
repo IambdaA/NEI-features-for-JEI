@@ -449,6 +449,15 @@ public final class RecipeHearts {
     private static Object presentMenu;
     private static long presentAt;
 
+    static void clearScreenCache() {
+        presentMenu = null;
+        presentHave = null;
+        presentAt = 0;
+        hoverHeart = null;
+        hoverView = null;
+        visible.clear();
+    }
+
     /** The chance checks that recipe reads left waiting, worked off while no key a tooltip could react to is held. */
     @SubscribeEvent
     static void onClientTick(ClientTickEvent.Post event) {

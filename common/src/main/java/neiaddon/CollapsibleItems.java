@@ -497,18 +497,10 @@ public final class CollapsibleItems {
         return rep != null && rep.getItem() == stack.getItem() && ItemStack.isSameItemSameComponents(rep, stack);
     }
 
-    private static Optional<ItemStack> hoveredInList() {
-        IJeiRuntime rt = Calculator.runtime;
-        if (rt == null) return Optional.empty();
-        return rt.getIngredientListOverlay()
-            .getIngredientUnderMouse()
-            .flatMap(ITypedIngredient::getItemStack);
-    }
-
     @SubscribeEvent(priority = EventPriority.HIGH)
     static void onMousePressed(ScreenEvent.MouseButtonPressed.Pre event) {
         if (!enabled() || failed || found.isEmpty() || event.getButton() != 0 || !McCompat.alt()) return;
-        Optional<ItemStack> stack = hoveredInList();
+        Optional<ItemStack> stack = HotkeyTips.hoveredInList();
         if (stack.isEmpty()) return;
         Found f = groupOf(stack.get());
         if (f == null) return;
@@ -522,7 +514,7 @@ public final class CollapsibleItems {
     @SubscribeEvent(priority = EventPriority.LOW)
     static void onTooltip(ItemTooltipEvent event) {
         if (!enabled() || found.isEmpty()) return;
-        Optional<ItemStack> hovered = hoveredInList();
+        Optional<ItemStack> hovered = HotkeyTips.hoveredInList();
         if (hovered.isEmpty() || hovered.get()
             .getItem() != event.getItemStack()
                 .getItem()) return;

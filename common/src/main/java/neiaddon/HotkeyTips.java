@@ -26,6 +26,13 @@ public final class HotkeyTips {
     /** Set while the bookmark panel builds its own tooltip, so the event below leaves it alone. */
     static boolean building;
 
+    /**
+     * Set while a tooltip helper asks JEI's list for the ingredient under the mouse. That call can make JEI rebuild its
+     * search index (after a search setting changed), the rebuild builds tooltips, and those would ask again until the
+     * stack overflows. A lookup made while this is set finds nothing.
+     */
+    static boolean lookingUp;
+
     private HotkeyTips() {}
 
     public static boolean altDown() {
@@ -346,13 +353,16 @@ public final class HotkeyTips {
     }
 
     public static Optional<ItemStack> hoveredInList() {
-        if (Calculator.runtime == null) return Optional.empty();
+        if (Calculator.runtime == null || lookingUp) return Optional.empty();
+        lookingUp = true;
         try {
             return Calculator.runtime.getIngredientListOverlay()
                 .getIngredientUnderMouse()
                 .flatMap(ITypedIngredient::getItemStack);
         } catch (RuntimeException e) {
             return Optional.empty();
+        } finally {
+            lookingUp = false;
         }
     }
 

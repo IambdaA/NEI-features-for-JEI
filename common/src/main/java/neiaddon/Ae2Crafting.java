@@ -22,7 +22,6 @@ import neiaddon.platform.ClientPlatform;
  */
 public final class Ae2Crafting {
 
-    private static final String MENU = "appeng.menu.me.items.CraftingTermMenu";
     private static final String OUTPUT = "appeng.menu.slot.CraftingTermSlot";
     private static final String MATRIX = "appeng.menu.slot.CraftingMatrixSlot";
 
@@ -48,7 +47,7 @@ public final class Ae2Crafting {
      * cleans up; {@link #broken()} keeps a new run from starting.
      */
     public static boolean isTerminal(AbstractContainerMenu menu) {
-        return menu != null && named(menu.getClass(), MENU);
+        return menu != null && Ae2CraftServer.isTerminal(menu);
     }
 
     /** Did an AE2 access fail (autocrafting in terminals is then off)? */
@@ -60,7 +59,8 @@ public final class Ae2Crafting {
     static Slot output(AbstractContainerMenu menu) {
         if (!isTerminal(menu)) return null;
         for (Slot slot : menu.slots) {
-            if (named(slot.getClass(), OUTPUT)) return slot;
+            // ExtendedAE's first result slot is the crafting one; the ones after it belong to its other modes
+            if (named(slot.getClass(), OUTPUT) || named(slot.getClass(), Ae2CraftServer.EX_RESULT)) return slot;
         }
         return null;
     }
@@ -75,9 +75,11 @@ public final class Ae2Crafting {
     /** The terminal's 3x3 grid. */
     static List<Slot> grid(AbstractContainerMenu menu) {
         List<Slot> grid = new ArrayList<>();
-        if (!isTerminal(menu)) return grid;
+        // in ExtendedAE's other modes the nine slots are not in use
+        if (!isTerminal(menu) || !Ae2CraftServer.inCraftingMode(menu)) return grid;
         for (Slot slot : menu.slots) {
             if (named(slot.getClass(), MATRIX)) grid.add(slot);
+            if (grid.size() == 9) break; // ExtendedAE's terminal has more of these after the nine, for its other modes
         }
         if (grid.isEmpty()) broke("no crafting grid slots found", null);
         return grid;

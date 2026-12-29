@@ -79,6 +79,10 @@ final class FabricEvents {
 
     /** Called by the screen mixin before a screen is set (the new one is null when the screen closes). */
     static void opening(Screen current, Screen next) {
+        if (next != heldScreen) {
+            heldButton = -1;
+            heldScreen = null;
+        }
         Bus.post(new ScreenEvent.Opening(current, next));
     }
 
@@ -110,7 +114,10 @@ final class FabricEvents {
         Event<ScreenMouseEvents.AllowMouseRelease> release = ScreenMouseEvents.allowMouseRelease(screen);
         order(release);
         release.register(TRACK, (s, x, y, button) -> {
-            if (live(s, token) && button == heldButton) heldButton = -1;
+            if (live(s, token) && button == heldButton) {
+                heldButton = -1;
+                heldScreen = null;
+            }
             return true;
         });
         for (EventPriority p : EventPriority.values()) {
@@ -198,6 +205,7 @@ final class FabricEvents {
         Minecraft mc = Minecraft.getInstance();
         if (GLFW.glfwGetMouseButton(mc.getWindow().getWindow(), heldButton) != Keys.PRESS) {
             heldButton = -1;
+            heldScreen = null;
             return;
         }
         double x = mc.mouseHandler.xpos() * mc.getWindow().getGuiScaledWidth() / mc.getWindow().getScreenWidth();

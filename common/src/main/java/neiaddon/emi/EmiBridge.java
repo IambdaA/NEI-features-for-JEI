@@ -281,6 +281,12 @@ public final class EmiBridge implements EmiCompat.Hooks {
     /** Set when drawing a picture failed: EMI pictures are off for good (one warning is logged). */
     private static boolean pictureBroken;
 
+    @Override
+    public void clearScreenCache() {
+        EmiTarget.clearScreenCache();
+        EmiRecipeButtons.clearScreenCache();
+    }
+
     /**
      * EMI's picture of the recipe, drawn by EMI's own recipe drawing ({@code EmiRenderHelper.renderRecipe} on
      * {@code EmiDrawContext.wrap(g)}, the way EMI's recipe tooltip draws it, without missing-ingredient marks). Its box is the
