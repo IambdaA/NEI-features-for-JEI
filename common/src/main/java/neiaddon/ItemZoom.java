@@ -172,6 +172,11 @@ public final class ItemZoom {
     /** The zoom was drawn (or found nothing to draw) in this frame. */
     private static boolean drawnThisFrame;
 
+    static void clearScreenCache() {
+        frameScreen = null;
+        drawnThisFrame = false;
+    }
+
     /**
      * The screen's foreground is drawn (JEI's item list, the bookmark panel): from here on the zoom may draw. The game
      * draws in strata, each over the ones before it, and the screen's tooltip is drawn before ScreenEvent.Render.Post,
