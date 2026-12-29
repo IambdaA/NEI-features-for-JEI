@@ -431,10 +431,16 @@ final class JeiIngredients {
      * bookmark or the addon's panel), else EMPTY. For the hotkey tips of the list.
      */
     static <V> ItemStack listedCarrier(IIngredientType<V> type, V value) {
-        if (!Calculator.available() || value == null) return ItemStack.EMPTY;
+        if (!Calculator.available() || value == null || HotkeyTips.lookingUp) return ItemStack.EMPTY;
         IJeiRuntime rt = Calculator.runtime;
-        Optional<ITypedIngredient<?>> listed = rt.getIngredientListOverlay()
-            .getIngredientUnderMouse();
+        Optional<ITypedIngredient<?>> listed;
+        HotkeyTips.lookingUp = true; // this runs while a tooltip is built, see the flag
+        try {
+            listed = rt.getIngredientListOverlay()
+                .getIngredientUnderMouse();
+        } finally {
+            HotkeyTips.lookingUp = false;
+        }
         if (listed.isEmpty() || listed.get()
             .getType() != type) return ItemStack.EMPTY;
         Object other = listed.get()

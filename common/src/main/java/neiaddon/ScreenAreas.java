@@ -25,6 +25,12 @@ public final class ScreenAreas {
 
     private ScreenAreas() {}
 
+    static void clearScreenCache() {
+        lastScreen = null;
+        lastWidgets = List.of();
+        lastTick = Long.MIN_VALUE;
+    }
+
     /**
      * Is the point on something that is not JEI's or the addon's: the container window, one of its slots, an area another
      * mod asked JEI to keep free (an open Sophisticated Storage upgrade tab, FTB's buttons), or a visible widget of the
