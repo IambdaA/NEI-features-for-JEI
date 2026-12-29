@@ -1238,23 +1238,18 @@ public final class BookmarkPanel {
         if (appearPage != page || appearGrid != gridPage || (appearStamp != 0 && appearNow - appearStamp > 500_000_000L)) {
             appearPrev.clear();
             appearStart.clear();
-            // Seed currently visible bookmarks so opening/switching pages does not pop them in (only newly added items animate)
-            int first = firstRow();
-            int last = Math.min(totalRows, first + rows);
-            for (Cell c : cells) {
-                if (c.row() >= first && c.row() < last) {
-                    appearPrev.add(new SlideKey(c.entry(), slideOcc.getOrDefault(c, 0)));
-                }
-            }
+            // what the page already holds does not pop in when it is opened or switched to
+            for (Cell c : cells) appearPrev.add(new SlideKey(c.entry(), slideOcc.getOrDefault(c, 0)));
             appearPage = page;
             appearGrid = gridPage;
         }
         appearStamp = appearNow;
         appearNext.clear();
+        // every cell of the page, drawn or not: a row scrolled into view is not a new bookmark
+        for (Cell c : cells) appearNext.add(new SlideKey(c.entry(), slideOcc.getOrDefault(c, 0)));
     }
 
     private static float appearScale(SlideKey key) {
-        appearNext.add(key);
         if (!appearPrev.contains(key)) appearStart.putIfAbsent(key, appearNow);
         Long start = appearStart.get(key);
         if (start == null) return 1f;

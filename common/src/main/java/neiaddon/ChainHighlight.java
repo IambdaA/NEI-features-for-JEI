@@ -168,6 +168,10 @@ final class ChainHighlight {
         }
     }
 
+    static void clearScreenCache() {
+        forget();
+    }
+
     /** Not a container screen (or the panel is not shown there): nothing is kept, so the next one starts fresh. */
     private static void forget() {
         computedFor = null;

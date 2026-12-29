@@ -66,6 +66,10 @@ public final class IngredientDirectory {
         host = null;
     }
 
+    static void clearScreenCache() {
+        close();
+    }
+
     /** A select mode is open: the tag chooser of an entry, or the bottom-bar chooser of an item. */
     private static boolean selectMode() {
         return selecting != null || selectingItem != null;

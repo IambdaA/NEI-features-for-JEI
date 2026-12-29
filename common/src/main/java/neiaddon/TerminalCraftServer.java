@@ -1,5 +1,6 @@
 package neiaddon;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -62,7 +63,7 @@ final class TerminalCraftServer {
     private static Method itStorageInsert, itStorageExtract;
     private static Integer itItemMatchExact;
 
-    private static MinecraftServer warnedFor;
+    private static WeakReference<MinecraftServer> warnedFor = new WeakReference<>(null);
     private static String warnedName;
 
     private TerminalCraftServer() {}
@@ -378,8 +379,8 @@ final class TerminalCraftServer {
     // ------------------------------------------------------------------ Logging
 
     static void warnOnce(MinecraftServer server, String name, String what, Throwable cause) {
-        if (warnedFor == server && name.equals(warnedName)) return;
-        warnedFor = server;
+        if (warnedFor.get() == server && name.equals(warnedName)) return;
+        warnedFor = new WeakReference<>(server);
         warnedName = name;
         String text = "Server-side autocrafting at a {} terminal failed: {}; the client clicks instead";
         if (cause == null) NeiAddon.LOGGER.warn(text, name, what);

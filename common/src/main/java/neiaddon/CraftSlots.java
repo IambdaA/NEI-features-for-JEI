@@ -67,6 +67,8 @@ public final class CraftSlots {
     public static Slot result(AbstractContainerMenu menu) {
         // Integrated Terminals keeps its crafting result slot inactive on non-crafting tabs
         if (IntegratedTerminals.isTerminal(menu) && !IntegratedTerminals.isCraftingTab(menu)) return null;
+        // the same for ExtendedAE's terminal in its stonecutting, smithing and anvil modes
+        if (!Ae2CraftServer.inCraftingMode(menu)) return null;
         Slot rs1 = Rs1Crafting.output(menu);
         if (rs1 != null) return rs1;
         Slot rs2 = Rs2Crafting.output(menu);

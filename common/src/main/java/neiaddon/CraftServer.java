@@ -1,5 +1,6 @@
 package neiaddon;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -128,13 +129,13 @@ public final class CraftServer {
     /** Per player: {last request's tick, start of the rate window, requests in the window}. */
     private static final Map<UUID, long[]> LIMITS = new HashMap<>();
     /** The server the one warning was logged for (an integrated server starts again in the same game run). */
-    private static MinecraftServer warnedFor;
+    private static WeakReference<MinecraftServer> warnedFor = new WeakReference<>(null);
     /** The same for the crafting upgrade's path, which has its own warning. */
-    private static MinecraftServer storageWarnedFor;
+    private static WeakReference<MinecraftServer> storageWarnedFor = new WeakReference<>(null);
     /** The same for the lectern's path. */
-    private static MinecraftServer lecternWarnedFor;
+    private static WeakReference<MinecraftServer> lecternWarnedFor = new WeakReference<>(null);
     /** The same for Tom's terminal's path. */
-    private static MinecraftServer tomsWarnedFor;
+    private static WeakReference<MinecraftServer> tomsWarnedFor = new WeakReference<>(null);
 
     private CraftServer() {}
 
@@ -250,8 +251,8 @@ public final class CraftServer {
 
     /** Logs that the crafting upgrade's server path failed, once per server start. {@code cause} may be null. */
     private static void storageWarn(MinecraftServer server, String what, Throwable cause) {
-        if (storageWarnedFor == server) return;
-        storageWarnedFor = server;
+        if (storageWarnedFor.get() == server) return;
+        storageWarnedFor = new WeakReference<>(server);
         String text = "Server-side autocrafting at a Sophisticated crafting upgrade failed: {}";
         if (cause == null) NeiAddon.LOGGER.warn(text, what);
         else NeiAddon.LOGGER.warn(text, what, cause);
@@ -259,8 +260,8 @@ public final class CraftServer {
 
     /** Logs that the lectern's server path failed, once per server start. {@code cause} may be null. */
     private static void lecternWarn(MinecraftServer server, String what, Throwable cause) {
-        if (lecternWarnedFor == server) return;
-        lecternWarnedFor = server;
+        if (lecternWarnedFor.get() == server) return;
+        lecternWarnedFor = new WeakReference<>(server);
         String text = "Server-side autocrafting at an Ars Nouveau crafting lectern failed: {}";
         if (cause == null) NeiAddon.LOGGER.warn(text, what);
         else NeiAddon.LOGGER.warn(text, what, cause);
@@ -268,8 +269,8 @@ public final class CraftServer {
 
     /** Logs that Tom's terminal's server path failed, once per server start. {@code cause} may be null. */
     private static void tomsWarn(MinecraftServer server, String what, Throwable cause) {
-        if (tomsWarnedFor == server) return;
-        tomsWarnedFor = server;
+        if (tomsWarnedFor.get() == server) return;
+        tomsWarnedFor = new WeakReference<>(server);
         String text = "Server-side autocrafting at a Tom's Simple Storage crafting terminal failed: {}";
         if (cause == null) NeiAddon.LOGGER.warn(text, what);
         else NeiAddon.LOGGER.warn(text, what, cause);
@@ -357,8 +358,8 @@ public final class CraftServer {
             try {
                 answer = job.run();
             } catch (RuntimeException | LinkageError e) {
-                if (warnedFor != server) {
-                    warnedFor = server;
+                if (warnedFor.get() != server) {
+                    warnedFor = new WeakReference<>(server);
                     NeiAddon.LOGGER.warn("Server-side autocrafting failed, the client falls back to its own clicks", e);
                 }
                 try {

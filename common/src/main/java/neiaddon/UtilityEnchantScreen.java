@@ -11,6 +11,9 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
@@ -187,12 +190,46 @@ public final class UtilityEnchantScreen extends Screen {
                 sp.getInventory().setItem(slot, toggleEnchantment(srvStack, srvEntry, lvl));
                 sp.inventoryMenu.broadcastChanges();
             });
-        } else if (selectedSlot < 9) {
-            mc.player.getInventory().setSelectedSlot(selectedSlot);
-            if (mc.getConnection() != null) mc.getConnection().send(new ServerboundSetCarriedItemPacket(selectedSlot));
+        } else {
             // the command refuses a level above the enchantment's own maximum
             int max = e.enchantment().value().getMaxLevel();
-            UtilityCommands.run("enchant @s " + e.id() + " " + Math.min(level, max));
+            commandEnchant(selectedSlot, e.id().toString(), Math.min(level, max));
+        }
+    }
+
+    /**
+     * Enchants the item of an inventory slot through {@code /enchant}, for a server this side cannot write to. The command
+     * only reaches the held item: a hotbar slot is selected for it, an item of the inventory rows is swapped into the held
+     * slot and back again. The server handles the swap, the command and the swap back in the order they are sent.
+     */
+    static void commandEnchant(int slot, String enchantment, int level) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.gameMode == null || mc.getConnection() == null) return;
+        String command = "enchant @s " + enchantment + " " + level;
+        if (slot < 9) {
+            mc.player.getInventory().setSelectedSlot(slot);
+            mc.getConnection().send(new ServerboundSetCarriedItemPacket(slot));
+            UtilityCommands.run(command);
+            return;
+        }
+        // no right to use the command: nothing is moved for it
+        if (!hasCheatPerm(mc)) return;
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        int index = -1;
+        for (int i = 0; i < menu.slots.size(); i++) {
+            Slot s = menu.slots.get(i);
+            if (s.container == mc.player.getInventory() && s.getContainerSlot() == slot) index = i;
+        }
+        if (index < 0) return;
+        int held = mc.player.getInventory().getSelectedSlot();
+        ItemStack wanted = mc.player.getInventory().getItem(slot).copy();
+        ItemStack before = mc.player.getInventory().getItem(held).copy();
+        mc.gameMode.handleContainerInput(menu.containerId, index, held, ContainerInput.SWAP, mc.player);
+        // a menu that refused the swap moved nothing: the command would hit whatever is held
+        boolean swapped = ItemStack.matches(mc.player.getInventory().getItem(held), wanted);
+        if (swapped) UtilityCommands.run(command);
+        if (swapped || !ItemStack.matches(mc.player.getInventory().getItem(held), before)) {
+            mc.gameMode.handleContainerInput(menu.containerId, index, held, ContainerInput.SWAP, mc.player);
         }
     }
 
