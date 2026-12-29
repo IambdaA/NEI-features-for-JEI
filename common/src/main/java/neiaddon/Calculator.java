@@ -43,6 +43,8 @@ public final class Calculator {
 
     public static void onRuntime(IJeiRuntime rt) {
         runtime = rt;
+        JeiAreas.resetRuntime();
+        ScreenCaches.clear();
         FluidStacks.reset();
         Bees.reset();
         RecipeLookup.reset();

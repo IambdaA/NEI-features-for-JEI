@@ -390,6 +390,7 @@ public final class Runner {
         pending.clear();
         topSlots.clear();
         topTarget.clear();
+        topSource = null;
         before.clear();
         cleaned.clear();
         fillCleared.clear();

@@ -102,6 +102,11 @@ public final class IngredientDirectory {
         selectingItem = null;
         selectingSets = List.of();
         host = null;
+        drawnOn = null;
+    }
+
+    static void clearScreenCache() {
+        close();
     }
 
     /** A select mode is open: the tag chooser of an entry, or the bottom-bar chooser of an item. */

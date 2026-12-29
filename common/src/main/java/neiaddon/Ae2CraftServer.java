@@ -1,5 +1,6 @@
 package neiaddon;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -26,6 +27,11 @@ final class Ae2CraftServer {
     /** The terminal's menu and its crafting result slot, by class name. */
     static final String MENU = "appeng.menu.me.items.CraftingTermMenu";
     private static final String RESULT = "appeng.menu.slot.CraftingTermSlot";
+    /** ExtendedAE's ME Extended Crafting Terminal and its wireless one: AE2's grid slots, its own result slot (#98). */
+    static final String EX_MENU = "com.glodblock.github.extendedae.container.ContainerExCraftingTerminal";
+    static final String EX_RESULT = "com.glodblock.github.extendedae.client.gui.widget.OutputResultSlot";
+    /** That menu's mode (crafting, stonecutter, smithing, anvil), found on first use. */
+    private static Field exMode;
 
     /** AE2's classes the network helpers read, by name. */
     private static final String MENU_BASE = "appeng.menu.me.common.MEStorageMenu";
@@ -42,7 +48,7 @@ final class Ae2CraftServer {
     private static final String ACTION_HOST = "appeng.api.networking.security.IActionHost";
 
     /** The server the one failure warning was logged for (an integrated server starts again in the same game run). */
-    private static MinecraftServer warnedFor;
+    private static WeakReference<MinecraftServer> warnedFor = new WeakReference<>(null);
     /** AE2's static members the network helpers call, found on first use (see {@link #api}). */
     private static Api apiMembers;
     /** The terminal classes' network members, found once per menu class (see {@link #network}). */
@@ -240,20 +246,38 @@ final class Ae2CraftServer {
         return true;
     }
 
-    /** Whether the menu is an AE2 crafting terminal, or a subclass of one (AE2's wireless one, AE2WTLib's). */
+    /**
+     * Whether the menu is an AE2 crafting terminal, or a subclass of one (AE2's wireless one, AE2WTLib's), or
+     * ExtendedAE's extended one.
+     */
     static boolean isTerminal(AbstractContainerMenu menu) {
-        for (Class<?> type = menu.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
-            if (type.getName().equals(MENU)) return true;
+        return named(menu.getClass(), MENU) || named(menu.getClass(), EX_MENU);
+    }
+
+    /** Whether the slot is the terminal's crafting result: AE2's CraftingTermSlot or a subclass, or ExtendedAE's. */
+    static boolean isResult(Slot slot) {
+        return named(slot.getClass(), RESULT) || named(slot.getClass(), EX_RESULT);
+    }
+
+    private static boolean named(Class<?> type, String name) {
+        for (; type != null && type != Object.class; type = type.getSuperclass()) {
+            if (type.getName().equals(name)) return true;
         }
         return false;
     }
 
-    /** Whether the slot is the terminal's crafting result: AE2's CraftingTermSlot, or a subclass of it. */
-    static boolean isResult(Slot slot) {
-        for (Class<?> type = slot.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
-            if (type.getName().equals(RESULT)) return true;
+    /**
+     * False while ExtendedAE's terminal is set to stonecutting, smithing or anvil (or its mode can't be read): AE2's
+     * fill would then go into that mode's slots. True for every other menu.
+     */
+    static boolean inCraftingMode(AbstractContainerMenu menu) {
+        if (!named(menu.getClass(), EX_MENU)) return true;
+        try {
+            if (exMode == null) exMode = menu.getClass().getField("currentMode");
+            return exMode.get(menu) instanceof Enum<?> mode && mode.name().equals("CRAFTING");
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return false;
         }
-        return false;
     }
 
     /**
@@ -278,7 +302,7 @@ final class Ae2CraftServer {
      */
     static boolean usable(AbstractContainerMenu menu) throws ReflectiveOperationException {
         Class<?> holder = Class.forName("appeng.helpers.IMenuCraftingPacket");
-        if (!holder.isInstance(menu)) return false;
+        if (!holder.isInstance(menu) || !inCraftingMode(menu)) return false;
         boolean real = (Boolean) holder.getMethod("useRealItems").invoke(menu);
         return real && holder.getMethod("getNetworkNode").invoke(menu) != null;
     }
@@ -314,8 +338,8 @@ final class Ae2CraftServer {
      * logged again. {@code cause} may be null.
      */
     static void warnOnce(MinecraftServer server, String what, Throwable cause) {
-        if (warnedFor == server) return;
-        warnedFor = server;
+        if (warnedFor.get() == server) return;
+        warnedFor = new WeakReference<>(server);
         String text = "Server-side autocrafting at an AE2 terminal failed: {}; the client clicks instead";
         if (cause == null) NeiAddon.LOGGER.warn(text, what);
         else NeiAddon.LOGGER.warn(text, what, cause);
