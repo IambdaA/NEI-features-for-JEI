@@ -2,6 +2,7 @@ package neiaddon.emi;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import dev.emi.emi.api.EmiApi;
+import dev.emi.emi.api.recipe.EmiCraftingRecipe;
 import dev.emi.emi.api.recipe.EmiRecipe;
 import dev.emi.emi.api.recipe.EmiRecipeCategory;
 import dev.emi.emi.api.recipe.VanillaEmiRecipeCategories;
@@ -368,13 +369,24 @@ public final class EmiBridge implements EmiCompat.Hooks {
                 if (!usable(r)) continue;
                 Mapped m = map(r);
                 if (m == null) continue;
-                boolean accepted = byIdentifier ? rest.equals(restOf(m.shape().id)) : recipeId.equals(m.shape().id);
+                boolean accepted = byIdentifier ? named(rest, r, m) : recipeId.equals(m.shape().id);
                 if (accepted) return new Hit(r, m);
             } catch (RuntimeException | LinkageError e) {
                 recipeFailed(e);
             }
         }
         return null;
+    }
+
+    /**
+     * Whether a saved identifier names this recipe: its id now, or what 1.4.8 saved for a split entry, which is
+     * Sophisticated's own id of the upgrade ({@code mod:path}) or of the entry ({@code mod:/path/source/0}).
+     */
+    private static boolean named(String identifier, EmiRecipe r, Mapped m) {
+        if (identifier.equals(restOf(m.shape().id))) return true;
+        return splitEntry(r) && r.getId() != null
+            && wholeRecipeId(identifier).equals(wholeRecipeId(r.getId()
+                .toString()));
     }
 
     /** The EMI recipe with this id (a JEI-era category may name it differently), or null when EMI has none. */
@@ -386,7 +398,7 @@ public final class EmiBridge implements EmiCompat.Hooks {
                 .getRecipe(id);
             if (r == null || !usable(r)) return null;
             Mapped m = map(r);
-            if (m == null || !identifier.equals(restOf(m.shape().id))) return null;
+            if (m == null || !named(identifier, r, m)) return null;
             return new Hit(r, m);
         } catch (RuntimeException | LinkageError e) {
             recipeFailed(e);
@@ -866,8 +878,137 @@ public final class EmiBridge implements EmiCompat.Hooks {
         String category = r.getCategory()
             .getId()
             .toString();
-        return !SKIPPED.contains(category) && !RecipeShape.infoType(category) && !r.getInputs()
-            .isEmpty();
+        return !SKIPPED.contains(category) && !RecipeShape.infoType(category) && (!r.getInputs()
+            .isEmpty() || splitEntry(r));
+    }
+
+    /**
+     * Sophisticated Core's own EMI recipes (backpack and storage upgrades, dyeing). It registers one recipe as several
+     * entries, one per kind of lookup, and each lists in {@code getInputs} and {@code getOutputs} only what that lookup
+     * matches, so either can be empty (#100). The whole recipe is in the backing recipe or in {@link #displayOf}.
+     */
+    private static boolean splitEntry(EmiRecipe r) {
+        return r.getClass()
+            .getName()
+            .startsWith(SPLIT_ENTRIES);
+    }
+
+    static final String SPLIT_ENTRIES = "net.p3pp3rf1y.sophisticatedcore.compat.";
+
+    /** A split entry's slots: what each grid place takes, and every result it can show (one per craft). */
+    private record Display(List<List<ItemStack>> inputs, List<ItemStack> outputs) {}
+
+    private static boolean warnedDisplay;
+
+    /**
+     * The slots of a split entry from its {@code getDisplayInputSlots} and {@code getDisplayOutputSlots}; null for any
+     * other recipe, and for a split entry without them (its dyeing recipes, which have a backing recipe).
+     */
+    private static Display displayOf(EmiRecipe r) {
+        if (!splitEntry(r)) return null;
+        try {
+            Method in = r.getClass()
+                .getMethod("getDisplayInputSlots");
+            Method out = r.getClass()
+                .getMethod("getDisplayOutputSlots");
+            List<List<ItemStack>> inputs = stackSlots(in.invoke(r));
+            List<ItemStack> outputs = new ArrayList<>();
+            for (List<ItemStack> slot : stackSlots(out.invoke(r))) outputs.addAll(slot);
+            return new Display(inputs, outputs);
+        } catch (NoSuchMethodException e) {
+            if (specEntry(r)) displayFailed(e);
+            return null;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            displayFailed(e);
+            return null;
+        }
+    }
+
+    private static void displayFailed(Throwable e) {
+        if (warnedDisplay) return;
+        warnedDisplay = true;
+        NeiAddon.LOGGER.warn("Could not read the slots of a Sophisticated recipe in EMI; such recipes may get no favorite heart", e);
+    }
+
+    /** Its upgrade entries ({@code CraftingSpecEmiRecipe}, {@code SmithingSpecEmiRecipe}), as opposed to dyeing. */
+    private static boolean specEntry(EmiRecipe r) {
+        return r.getClass()
+            .getName()
+            .endsWith("SpecEmiRecipe");
+    }
+
+    private static List<List<ItemStack>> stackSlots(Object slots) {
+        List<List<ItemStack>> out = new ArrayList<>();
+        for (Object slot : (List<?>) slots) {
+            List<ItemStack> stacks = new ArrayList<>();
+            for (Object stack : (List<?>) slot) stacks.add((ItemStack) stack);
+            out.add(stacks);
+        }
+        return out;
+    }
+
+    private static final Map<EmiRecipe, EmiRecipe> fillRecipes = new IdentityHashMap<>();
+    private static int fillGeneration = -1;
+    private static boolean warnedGrid;
+
+    /**
+     * What EMI's own fill handlers should be given for the recipe. They fill from {@code getInputs}, which a split
+     * upgrade entry can leave empty (#100): nothing moves then, and the recipe counts as craftable with an empty
+     * inventory. Such an entry gets a plain crafting recipe made from its display slots instead. Sophisticated's own
+     * handler looks the entry up by itself, so it keeps the entry. Every other recipe comes back as it is.
+     */
+    static EmiRecipe fillRecipe(EmiRecipe r) {
+        if (!splitEntry(r) || !r.getInputs()
+            .isEmpty()) return r;
+        int generation = EmiCompat.generation();
+        if (generation != fillGeneration) {
+            fillRecipes.clear();
+            fillGeneration = generation;
+        }
+        return fillRecipes.computeIfAbsent(r, EmiBridge::gridRecipe);
+    }
+
+    /** The entry as a crafting grid recipe, its ingredients in their grid places; the entry itself if that fails. */
+    private static EmiRecipe gridRecipe(EmiRecipe r) {
+        Display display = displayOf(r);
+        if (display == null || display.outputs()
+            .isEmpty() || !VanillaEmiRecipeCategories.CRAFTING.equals(r.getCategory())) return r;
+        try {
+            Object backing = r.getBackingRecipe();
+            Object spec = get(backing, "spec");
+            boolean shapeless = (Boolean) get(spec, "shapeless");
+            int width = (Integer) get(spec, "width");
+            List<EmiIngredient> inputs = new ArrayList<>(Collections.nCopies(9, EmiStack.EMPTY));
+            for (int i = 0; i < display.inputs()
+                .size(); i++) {
+                // the display slots run row by row at the recipe's width; EMI's inputs at the grid's, which is 3
+                int place = shapeless ? i : i / width * 3 + i % width;
+                inputs.set(place, EmiIngredient.of(display.inputs()
+                    .get(i)
+                    .stream()
+                    .map(EmiStack::of)
+                    .toList()));
+            }
+            return new EmiCraftingRecipe(inputs, EmiStack.of(display.outputs()
+                .get(0)), r.getId(), shapeless);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            if (!warnedGrid) {
+                warnedGrid = true;
+                NeiAddon.LOGGER.warn("Could not make a grid recipe for a Sophisticated recipe in EMI; it may not fill or autocraft", e);
+            }
+            return r;
+        }
+    }
+
+    /** The recipe's results: EMI's outputs, or, for a split entry that lists none, the ones it shows. */
+    static List<EmiStack> outputsOf(EmiRecipe r) {
+        List<EmiStack> outputs = r.getOutputs();
+        if (!outputs.isEmpty()) return outputs;
+        Display display = displayOf(r);
+        return display == null ? outputs : display.outputs()
+            .stream()
+            .map(EmiStack::of)
+            .toList();
     }
 
     /** Why {@link #shapeFor} gave no shape (for the log): the check that failed. */
@@ -879,15 +1020,25 @@ public final class EmiBridge implements EmiCompat.Hooks {
             if (SKIPPED.contains(category)) return "category " + category + " is skipped";
             if (RecipeShape.infoType(category)) return "category " + category + " is an information type";
             if (r.getInputs()
-                .isEmpty()) return "the recipe has no inputs";
+                .isEmpty() && !splitEntry(r)) return "the recipe has no inputs";
             return "no recipe shape (map() gave none, or reading the recipe failed)";
         } catch (RuntimeException | LinkageError e) {
             return "the reason could not be read: " + e;
         }
     }
 
-    /** The recipe as a shape, or null. Each step falls through to the next when it fails or has no inputs. */
+    /** The recipe as a shape, or null, under the id of the game recipe it stands for (see {@link #gameRecipeId}). */
     static Mapped map(EmiRecipe r) {
+        Mapped m = read(r);
+        if (m == null) return null;
+        String game = gameRecipeId(r);
+        int bar = m.shape().id.indexOf('|');
+        if (game == null || bar < 0) return m;
+        return new Mapped(m.shape().withId(m.shape().id.substring(0, bar + 1) + game), m.jeiCategory(), m.jeiRecipe());
+    }
+
+    /** The recipe as a shape, or null. Each step falls through to the next when it fails or has no inputs. */
+    private static Mapped read(EmiRecipe r) {
         Mapped m = fromJemi(r);
         if (m != null && !m.shape().inputs.isEmpty()) {
             lastStep = "jemi";
@@ -999,25 +1150,39 @@ public final class EmiBridge implements EmiCompat.Hooks {
         return alts;
     }
 
-    /** EMI's own data: each input ingredient is a slot, each output a slot; catalysts are not inputs. */
+    /**
+     * EMI's own data: each input ingredient is a slot, each output a slot; catalysts are not inputs. A split entry gives
+     * its display slots instead, with its results as one slot: they are what the variants of one craft make.
+     */
     private static RecipeShape own(EmiRecipe r) {
+        Display display = displayOf(r);
         List<List<RecipeShape.Alt>> inputs = new ArrayList<>();
-        for (EmiIngredient ing : r.getInputs()) {
-            List<RecipeShape.Alt> alts = altsOf(ing);
-            if (!alts.isEmpty()) inputs.add(alts);
-        }
-        if (inputs.isEmpty()) return null;
         List<List<RecipeShape.Alt>> outputs = new ArrayList<>();
         List<Boolean> chanced = new ArrayList<>();
-        for (EmiStack s : r.getOutputs()) {
-            RecipeShape.Alt alt = altFor(s, s.getAmount());
-            if (alt != null) {
-                outputs.add(List.of(alt));
-                chanced.add(s.getChance() < 1f);
+        if (display != null) {
+            for (List<ItemStack> slot : display.inputs()) {
+                List<RecipeShape.Alt> alts = altsOfStacks(slot);
+                if (!alts.isEmpty()) inputs.add(alts);
+            }
+            List<RecipeShape.Alt> results = altsOfStacks(display.outputs());
+            if (!results.isEmpty()) outputs.add(results);
+        } else {
+            for (EmiIngredient ing : r.getInputs()) {
+                List<RecipeShape.Alt> alts = altsOf(ing);
+                if (!alts.isEmpty()) inputs.add(alts);
+            }
+            for (EmiStack s : r.getOutputs()) {
+                RecipeShape.Alt alt = altFor(s, s.getAmount());
+                if (alt != null) {
+                    outputs.add(List.of(alt));
+                    chanced.add(s.getChance() < 1f);
+                }
             }
         }
+        if (inputs.isEmpty()) return null;
         String identifier = r.getId() == null ? null : r.getId()
             .toString();
+        if (identifier != null && display != null) identifier = wholeRecipeId(identifier);
         String id = RecipeShape.idFor(r.getCategory()
             .getId()
             .toString(), identifier, inputs, outputs);
@@ -1027,6 +1192,95 @@ public final class EmiBridge implements EmiCompat.Hooks {
             shape.outputs.get(i).setChanced(chanced.get(i));
         }
         return shape;
+    }
+
+    private static boolean warnedGameId;
+
+    /**
+     * For a split entry, the id of the one recipe of the game that Sophisticated shows it in place of: JEI lists the
+     * recipe under that id, and the server crafts it. Null for any other recipe, and when there is no one such recipe
+     * (dyeing).
+     */
+    private static String gameRecipeId(EmiRecipe r) {
+        if (!splitEntry(r)) return null;
+        try {
+            Object backing = r.getBackingRecipe();
+            return backing != null ? replacedCrafting(r, backing) : replacedSmithing(r);
+        } catch (NoSuchMethodException | NoSuchFieldException e) {
+            // normal for dyeing; an upgrade without them means Sophisticated changed
+            if (specEntry(r)) gameIdFailed(e);
+            return null;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            gameIdFailed(e);
+            return null;
+        }
+    }
+
+    private static void gameIdFailed(Throwable e) {
+        if (warnedGameId) return;
+        warnedGameId = true;
+        NeiAddon.LOGGER.warn("Could not read which recipe a Sophisticated recipe in EMI stands for; it may not autocraft", e);
+    }
+
+    /**
+     * The entry's variants name the recipe, or the spec of its backing recipe replaces exactly one. The variants are read
+     * from the entry (a private field): the backing recipe holds only the first of them.
+     */
+    private static String replacedCrafting(EmiRecipe r, Object backing) throws ReflectiveOperationException {
+        Object spec = get(backing, "spec");
+        Set<Object> ids = new HashSet<>();
+        for (Object variant : (List<?>) privateField(r, "variants")) {
+            Optional<?> id = (Optional<?>) get(variant, "recipeId");
+            ids.add(id.isPresent() ? id.get() : null);
+        }
+        if (ids.size() != 1 || ids.contains(null)) {
+            ids = new HashSet<>((Set<?>) get(spec, "replacedRecipeIds"));
+        }
+        return ids.size() == 1 ? ids.iterator().next().toString() : null;
+    }
+
+    /** A smithing upgrade has no backing recipe: its spec (a private field) holds the recipes it replaces. */
+    private static String replacedSmithing(EmiRecipe r) throws ReflectiveOperationException {
+        Set<?> replaced = (Set<?>) get(privateField(r, "spec"), "replacedRecipes");
+        if (replaced.size() != 1) return null;
+        Object recipe = replaced.iterator().next();
+        return ((net.minecraft.world.item.crafting.Recipe<?>) recipe).getId()
+            .toString();
+    }
+
+    private static Object privateField(Object target, String name) throws ReflectiveOperationException {
+        Field field = target.getClass()
+            .getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
+    }
+
+    /** A public method with no arguments, by name (Sophisticated's records and spec recipes). */
+    private static Object get(Object target, String name) throws ReflectiveOperationException {
+        return target.getClass()
+            .getMethod(name)
+            .invoke(target);
+    }
+
+    /**
+     * A split entry's id names the lookup it serves ({@code mod:/path/0}, {@code mod:/path/source/0}, ...). Without that,
+     * one recipe has one id, and so one favorite, in every view of it.
+     */
+    private static String wholeRecipeId(String entryId) {
+        return entryId.replaceFirst(":/", ":")
+            .replaceFirst("(/source/\\d+|/input/\\d+(/\\d+)?|/output/\\d+|/outputs|/\\d+)$", "");
+    }
+
+    /** The items of a display slot, each once. */
+    private static List<RecipeShape.Alt> altsOfStacks(List<ItemStack> stacks) {
+        List<RecipeShape.Alt> alts = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (ItemStack stack : stacks) {
+            if (stack.isEmpty()) continue;
+            RecipeShape.Alt alt = RecipeShape.altOf(stack, stack.getCount());
+            if (seen.add(alt.id())) alts.add(alt);
+        }
+        return alts;
     }
 
     /** One EMI stack as an alternative; null for an empty item. Fluids are counted in millibuckets. */

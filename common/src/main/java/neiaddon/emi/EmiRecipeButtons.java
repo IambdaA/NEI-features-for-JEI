@@ -23,6 +23,7 @@ import neiaddon.NeiAddon;
 import neiaddon.RecipeHearts;
 import neiaddon.RecipeShape;
 import neiaddon.TreeRecipes;
+import neiaddon.chain.ButtonColumn;
 
 /**
  * The favorite heart next to each recipe on EMI's recipe screen. EMI has recipe decorators too, but EMI draws them only when
@@ -50,6 +51,8 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
     private static final String DEFAULT_BUTTON = "dev.emi.emi.widget.RecipeDefaultButtonWidget";
     /** EMI's "View recipe tree" button (internal class, matched by name). */
     private static final String TREE_BUTTON = "dev.emi.emi.widget.RecipeTreeButtonWidget";
+    /** EMI's "+" button, which fills the crafting grid. */
+    private static final String FILL_BUTTON = "dev.emi.emi.api.widget.RecipeFillButtonWidget";
 
     private static boolean warnedBroken;
     private static boolean warnedEntry;
@@ -60,6 +63,7 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
     private static boolean warnedDefault;
     private static boolean warnedWrap;
     private static boolean warnedButton;
+    private static boolean warnedRoom;
 
     /** Set when EMI's screen cannot be read: no hearts on EMI's screen from then on. */
     private static boolean broken;
@@ -96,6 +100,8 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
         final boolean wrapped;
         /** #61: EMI gave this recipe no tree button (it does not support EMI's tree), so the addon draws one under the heart. */
         final boolean ownTree;
+        /** EMI's window has been asked for the room this group's buttons need (once). */
+        boolean roomChecked;
 
         Entry(EmiRecipeView view, RecipeHearts.Controller heart, Layout layout, Widget emiDefault, boolean wrapped, boolean ownTree) {
             this.view = view;
@@ -120,6 +126,7 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
         if (broken) return;
         List<?> page = page(screen);
         if (page == null) return;
+        boolean moreRoom = false;
         entries.keySet()
             .removeIf(group -> !page.contains(group));
         for (Object group : page) {
@@ -130,6 +137,10 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
                 int gx = intOf(groupX, group);
                 int gy = intOf(groupY, group);
                 entry.view.moveTo(gx, gy);
+                if (entry.heart != null && entry.emiDefault == null && !entry.roomChecked) {
+                    entry.roomChecked = true;
+                    if (makeRoom(screen, entry.layout.recipe, entry.layout.reserve())) moreRoom = true;
+                }
                 if (entry.heart != null && entry.emiDefault != null) frameDefault(entry, gx, gy, mouseX, mouseY);
                 else if (entry.heart != null) drawHeart(g, entry, gx, gy, mouseX, mouseY);
             } catch (ReflectiveOperationException e) {
@@ -146,7 +157,67 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
                 }
             }
         }
+        if (moreRoom) {
+            hits.clear();
+            layOutAgain(screen);
+            return;
+        }
         drawTooltip(g, mouseX, mouseY);
+    }
+
+    /**
+     * EMI sizes its window and centers each recipe by the width it keeps free beside them for its own buttons. Raises that
+     * width for the recipe when the addon's buttons need more than EMI's, so none ends up outside the window; true when it
+     * did, and the page has to be laid out again. A failure leaves EMI's layout (one warning).
+     */
+    private static boolean makeRoom(Screen screen, EmiRecipe recipe, int need) {
+        try {
+            List<?> tabs = (List<?>) read(screen, "tabs");
+            Object tab = tabs.get((Integer) read(screen, "tab"));
+            boolean raised = false;
+            for (Object display : (List<?>) read(tab, "displays")) {
+                if (read(display, "recipe") != recipe || (Integer) read(display, "rightWidth") >= need) continue;
+                declared(display, "rightWidth").setInt(display, need);
+                int width = (Integer) display.getClass()
+                    .getMethod("getWidth")
+                    .invoke(display);
+                if ((Integer) read(tab, "width") < width) declared(tab, "width").setInt(tab, width);
+                raised = true;
+            }
+            return raised;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            warnRoom(e);
+            return false;
+        }
+    }
+
+    /** EMI's own page change, to the page shown now: it places the recipes by the widths they have now. */
+    private static void layOutAgain(Screen screen) {
+        try {
+            screen.getClass()
+                .getMethod("setPage", int.class, int.class, int.class)
+                .invoke(screen, read(screen, "tabPage"), read(screen, "tab"), read(screen, "page"));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            warnRoom(e);
+        }
+    }
+
+    private static void warnRoom(Throwable e) {
+        if (!warnedRoom) {
+            warnedRoom = true;
+            NeiAddon.LOGGER.warn("Could not make room on EMI's recipe screen; a button may reach past its window", e);
+        }
+    }
+
+    private static Field declared(Object target, String name) throws ReflectiveOperationException {
+        Field field = target.getClass()
+            .getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private static Object read(Object target, String name) throws ReflectiveOperationException {
+        return declared(target, name).get(target);
     }
 
     /** EMI's button sheet (EmiRenderHelper.BUTTONS), read once; null when it cannot be (the old bare heart is drawn then). */
@@ -370,7 +441,7 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
             Widget emiDefault = defaultButtonOf(holder);
             boolean wrapped = hasHeart && wrapButtons(holder, heart);
             boolean ownTree = hasHeart && emiDefault == null && !hasTreeButton(holder);
-            return new Entry(view, hasHeart ? heart : null, new Layout(holder), emiDefault, wrapped, ownTree);
+            return new Entry(view, hasHeart ? heart : null, new Layout(holder, ownTree, recipe), emiDefault, wrapped, ownTree);
         } catch (RuntimeException | LinkageError e) {
             if (!warnedEntry) {
                 warnedEntry = true;
@@ -577,26 +648,114 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
     }
 
     /**
-     * The cell of one recipe's heart: the first free cell, worked out on first use (on the first frame that needs it).
+     * The cells of one recipe's heart and the addon's own tree button, worked out on first use (on the first frame that
+     * needs them): stacked on EMI's "+" button when the recipe has one (see {@link ButtonColumn}), else the first free
+     * cells from the top.
      */
     private static final class Layout {
 
         private final WidgetHolder holder;
+        /** The addon draws its own tree button here too: it takes the cell on the "+", the heart the one over it. */
+        private final boolean ownTree;
+        final EmiRecipe recipe;
+        /** EMI's "+" button, found with the other widgets; null when the recipe has none. */
+        private Bounds plus;
+        private boolean placed;
         /** The bounds of the other widgets of the recipe (a snapshot taken on first use); null when the list cannot be read. */
         private List<Bounds> others;
         private boolean listRead;
         private Bounds heart;
 
-        Layout(WidgetHolder holder) {
+        Layout(WidgetHolder holder, boolean ownTree, EmiRecipe recipe) {
             this.holder = holder;
+            this.ownTree = ownTree;
+            this.recipe = recipe;
         }
 
         private Bounds tree;
 
-        /** The cell of the addon's own tree button: the first free cell after the heart's (#61). */
+        /** The cell of the addon's own tree button: on the "+", else the first free cell after the heart's (#61). */
         Bounds treeCell() {
-            if (tree == null) tree = findAfter(heartCell());
+            place();
+            if (tree == null) tree = hasPlus() ? abovePlus(null) : findAfter(heartCell());
             return tree;
+        }
+
+        /** The width EMI must keep free right of the recipe for its "+" and the addon's buttons. */
+        int reserve() {
+            List<int[]> cells = new ArrayList<>();
+            cells.add(rect(heartCell()));
+            if (ownTree) cells.add(rect(treeCell()));
+            if (plus != null) cells.add(rect(plus));
+            return ButtonColumn.reserve(cells, holder.getWidth());
+        }
+
+        /**
+         * A recipe too short to stack the buttons on its "+": the "+" moves one column over and they take its place, as
+         * EMI lays out its own buttons there (see {@link ButtonColumn#twoColumns}).
+         */
+        private void place() {
+            if (placed) return;
+            placed = true;
+            if (!hasPlus()) return;
+            List<int[]> cells = ButtonColumn
+                .twoColumns(plus.x(), plus.y(), holder.getHeight(), ownTree ? 2 : 1, beside(plus));
+            if (cells == null || !movePlus(cells.get(0))) return;
+            if (ownTree) tree = new Bounds(cells.get(1)[0], cells.get(1)[1], CELL, CELL);
+            int[] top = cells.get(cells.size() - 1);
+            heart = new Bounds(top[0], top[1], CELL, CELL);
+        }
+
+        /** Replaces EMI's "+" with one at the cell; false (one warning) when the widget list cannot be changed. */
+        @SuppressWarnings("unchecked")
+        private boolean movePlus(int[] to) {
+            try {
+                List<Widget> widgets = (List<Widget>) holder.getClass()
+                    .getField("widgets")
+                    .get(holder);
+                for (int i = 0; i < widgets.size(); i++) {
+                    if (!FILL_BUTTON.equals(widgets.get(i)
+                        .getClass()
+                        .getName())) continue;
+                    // by reflection: its superclass is not in EMI's API jar
+                    Widget moved = (Widget) widgets.get(i)
+                        .getClass()
+                        .getConstructor(int.class, int.class, EmiRecipe.class)
+                        .newInstance(to[0], to[1], recipe);
+                    widgets.set(i, moved);
+                    others.set(others.indexOf(plus), moved.getBounds());
+                    plus = moved.getBounds();
+                    return true;
+                }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                warnButton(e);
+            }
+            return false;
+        }
+
+        /** The widgets right of the recipe, without {@code except} (may be null). */
+        private List<int[]> beside(Bounds except) {
+            List<int[]> rects = new ArrayList<>();
+            for (Bounds o : others()) {
+                if (!o.empty() && o.x() >= holder.getWidth() && !o.equals(except)) rects.add(rect(o));
+            }
+            return rects;
+        }
+
+        private static int[] rect(Bounds b) {
+            return new int[] { b.x(), b.y(), b.width(), b.height() };
+        }
+
+        private boolean hasPlus() {
+            return others() != null && plus != null;
+        }
+
+        /** The first free cell from the "+" upwards, leaving {@code taken} (may be null) alone. */
+        private Bounds abovePlus(Bounds taken) {
+            List<int[]> rects = beside(null);
+            if (taken != null) rects.add(rect(taken));
+            int[] c = ButtonColumn.above(plus.x(), plus.y(), COLUMNS, rects);
+            return c == null ? cell(holder.getWidth(), COLUMNS, 0) : new Bounds(c[0], c[1], CELL, CELL);
         }
 
         private Bounds findAfter(Bounds taken) {
@@ -615,7 +774,8 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
 
         /** The heart's cell. */
         Bounds heartCell() {
-            if (heart == null) heart = find();
+            place();
+            if (heart == null) heart = hasPlus() ? abovePlus(ownTree ? treeCell() : null) : find();
             return heart;
         }
 
@@ -668,7 +828,10 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
                 List<Bounds> out = new ArrayList<>();
                 for (Object widget : (List<?>) widgets) {
                     try {
-                        out.add(((Widget) widget).getBounds());
+                        Bounds bounds = ((Widget) widget).getBounds();
+                        out.add(bounds);
+                        if (FILL_BUTTON.equals(widget.getClass()
+                            .getName())) plus = bounds;
                     } catch (RuntimeException | LinkageError e) {
                         // a widget whose bounds cannot be read is taken as not in the way
                         NeiAddon.LOGGER.debug("Could not read the bounds of an EMI recipe widget", e);

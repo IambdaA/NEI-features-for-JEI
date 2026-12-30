@@ -167,7 +167,7 @@ final class EmiRecipeView implements RecipeView {
 
     /** Whether a stack of the slot is one of the recipe's outputs (amounts aside). */
     private boolean isOutput(EmiIngredient ingredient) {
-        for (EmiStack out : recipe.getOutputs()) {
+        for (EmiStack out : EmiBridge.outputsOf(recipe)) {
             for (EmiStack s : ingredient.getEmiStacks()) {
                 if (!s.isEmpty() && s.isEqual(out)) return true;
             }

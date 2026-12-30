@@ -124,7 +124,7 @@ final class EmiTarget implements EmiCompat.RecipeHandle {
         try {
             if (!menu.getCarried().isEmpty()) return false;
             Fill fill = prepare(menu, 1, quiet);
-            return fill != null && fill.handler().canCraft(recipe, fill.context());
+            return fill != null && fill.handler().canCraft(filled(fill.handler()), fill.context());
         } catch (RuntimeException | LinkageError e) {
             warnFill(e);
             return false;
@@ -143,10 +143,10 @@ final class EmiTarget implements EmiCompat.RecipeHandle {
             // EMI fills nothing while an item is on the cursor: leave the grid as it is then
             if (!menu.getCarried().isEmpty()) return false;
             Fill fill = prepare(menu, 1);
-            if (fill == null || !fill.handler().canCraft(recipe, fill.context())) return false;
+            if (fill == null || !fill.handler().canCraft(filled(fill.handler()), fill.context())) return false;
             if (!clearGrid(fill.handler(), menu)) return false;
             fill = prepare(menu, max ? MAX_BATCHES : 1);
-            return fill != null && fill.handler().craft(recipe, fill.context());
+            return fill != null && fill.handler().craft(filled(fill.handler()), fill.context());
         } catch (RuntimeException | LinkageError e) {
             warnFill(e);
             return false;
@@ -196,9 +196,10 @@ final class EmiTarget implements EmiCompat.RecipeHandle {
             // prepare() is where a broken filler is found, so this is asked after it
             if (fill == null) return Lang.get(fillBroken ? FAILED : NOT_IN_GRID);
             if (!menu.getCarried().isEmpty()) return Lang.get(CARRIED);
-            if (fill.handler().canCraft(recipe, fill.context())) return null;
-            List<Boolean> available = fill.inventory().getCraftAvailability(recipe);
-            List<EmiIngredient> inputs = recipe.getInputs();
+            EmiRecipe filled = filled(fill.handler());
+            if (fill.handler().canCraft(filled, fill.context())) return null;
+            List<Boolean> available = fill.inventory().getCraftAvailability(filled);
+            List<EmiIngredient> inputs = filled.getInputs();
             Map<String, Integer> missing = new LinkedHashMap<>();
             for (int i = 0; i < Math.min(available.size(), inputs.size()); i++) {
                 EmiIngredient input = inputs.get(i);
@@ -218,6 +219,11 @@ final class EmiTarget implements EmiCompat.RecipeHandle {
             warnFill(e);
             return Lang.get(FAILED);
         }
+    }
+
+    /** What the handler is asked to fill: see {@link EmiBridge#fillRecipe}; Sophisticated's handler takes the entry. */
+    private EmiRecipe filled(EmiRecipeHandler handler) {
+        return handler.getClass().getName().startsWith(EmiBridge.SPLIT_ENTRIES) ? recipe : EmiBridge.fillRecipe(recipe);
     }
 
     @Override
