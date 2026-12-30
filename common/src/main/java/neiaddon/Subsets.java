@@ -14,6 +14,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -377,7 +378,7 @@ public final class Subsets {
             finish(k);
             if (k.count() > 0) kids.add(k);
         }
-        kids.sort(Comparator.comparing((Tag k) -> k.name.toLowerCase()));
+        kids.sort(Comparator.comparing((Tag k) -> k.name.toLowerCase(Locale.ROOT)));
         t.kids = kids;
     }
 
