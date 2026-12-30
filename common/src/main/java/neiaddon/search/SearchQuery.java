@@ -2,6 +2,7 @@ package neiaddon.search;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
@@ -285,26 +286,43 @@ public final class SearchQuery {
 
     // ---------------------------------------------------------------- text matching helper
 
+    /**
+     * The lower case a name search compares, for the text and the typed words alike. It ignores the system locale and
+     * takes both Turkish I's as "i": a Turkish locale lowers "I" to "ı", and other locales lower "İ" to "i" plus a
+     * combining dot.
+     */
+    public static String fold(String text) {
+        return text.toLowerCase(Locale.ROOT)
+            .replace("i\u0307", "i")
+            .replace('ı', 'i');
+    }
+
+    /** {@code İ} and {@code ı} as plain I and i with the case kept, for a regular expression and the text it runs on. */
+    private static String plainI(String text) {
+        return text.replace('İ', 'I')
+            .replace('ı', 'i');
+    }
+
     /** Plain and regex matching of one term against a text, ignoring case. */
     public static boolean textMatches(String haystack, String term, boolean regex) {
         if (haystack == null) return false;
-        return textMatches(haystack, regex ? null : haystack.toLowerCase(), term, regex);
+        return textMatches(haystack, regex ? null : fold(haystack), term, regex);
     }
 
     /**
-     * {@link #textMatches(String, String, boolean)} with the haystack's lower case already worked out (an item keeps it,
+     * {@link #textMatches(String, String, boolean)} with the haystack's {@link #fold} already worked out (an item keeps it,
      * so a search over thousands of items doesn't lower every text again). The term's lower case and compiled pattern are
      * kept too: a search asks the same few terms of every item.
      */
     public static boolean textMatches(String haystack, String lowerHaystack, String term, boolean regex) {
         if (haystack == null) return false;
-        if (!regex) return (lowerHaystack != null ? lowerHaystack : haystack.toLowerCase()).contains(lower(term));
+        if (!regex) return (lowerHaystack != null ? lowerHaystack : fold(haystack)).contains(lower(term));
         Compiled c = compile(term);
         if (c == INVALID) return false;
         if (c.asciiLiteralLower != null) {
-            return (lowerHaystack != null ? lowerHaystack : haystack.toLowerCase()).contains(c.asciiLiteralLower);
+            return (lowerHaystack != null ? lowerHaystack : fold(haystack)).contains(c.asciiLiteralLower);
         }
-        return c.matcher.get().reset(haystack).find();
+        return c.matcher.get().reset(plainI(haystack)).find();
     }
 
     private static final class Compiled {
@@ -327,7 +345,7 @@ public final class SearchQuery {
         String l = LOWER.get(term);
         if (l == null) {
             if (LOWER.size() > 512) LOWER.clear();
-            l = term.toLowerCase();
+            l = fold(term);
             LOWER.put(term, l);
         }
         return l;
@@ -339,19 +357,20 @@ public final class SearchQuery {
             if (c > 0x7F) return null;
             if (".^$*+?()[]{}\\|".indexOf(c) >= 0) return null;
         }
-        return regex.toLowerCase(java.util.Locale.ROOT);
+        return regex.toLowerCase(Locale.ROOT);
     }
 
     private static Compiled compile(String term) {
         Compiled c = PATTERNS.get(term);
         if (c == null) {
             if (PATTERNS.size() > 512) PATTERNS.clear();
-            String literal = asciiLiteral(term);
+            String pattern = plainI(term);
+            String literal = asciiLiteral(pattern);
             if (literal != null) {
                 c = new Compiled(null, literal);
             } else {
                 try {
-                    c = new Compiled(Pattern.compile(term, Pattern.CASE_INSENSITIVE), null);
+                    c = new Compiled(Pattern.compile(pattern, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE), null);
                 } catch (PatternSyntaxException e) {
                     c = INVALID;
                 }
