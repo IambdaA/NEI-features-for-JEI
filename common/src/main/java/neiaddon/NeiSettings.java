@@ -193,7 +193,7 @@ public final class NeiSettings extends Screen {
         void refilter(String query) {
             entries.clear();
             entries.add(search);
-            String[] words = query.toLowerCase(java.util.Locale.ROOT).trim().split("\\s+");
+            String[] words = neiaddon.search.SearchQuery.fold(query).trim().split("\\s+");
             if (words.length == 1 && words[0].isEmpty()) {
                 if (home != null) entries.addAll(home);
                 return;
@@ -202,7 +202,7 @@ public final class NeiSettings extends Screen {
                 StringBuilder hay = new StringBuilder(e.label).append(' ').append(e.tip);
                 if (e.names != null) for (String n : e.names) hay.append(' ').append(n);
                 if (e.icons != null) for (Icon i : e.icons) hay.append(' ').append(i.name());
-                String h = hay.toString().toLowerCase(java.util.Locale.ROOT);
+                String h = neiaddon.search.SearchQuery.fold(hay.toString());
                 boolean hit = true;
                 for (String w : words) if (!h.contains(w)) hit = false;
                 if (hit) entries.add(e);
