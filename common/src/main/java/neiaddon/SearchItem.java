@@ -63,7 +63,7 @@ public final class SearchItem implements SearchQuery.Item {
         // the lower case of each text is kept with it (a search asks every item the same terms)
         String low = lower[k];
         if (low == null || lowerOf[k] != haystack) {
-            low = haystack.toLowerCase();
+            low = SearchQuery.fold(haystack);
             lower[k] = low;
             lowerOf[k] = haystack;
         }
