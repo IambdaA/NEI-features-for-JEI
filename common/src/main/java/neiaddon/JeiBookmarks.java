@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import mezz.jei.api.gui.IRecipeLayoutDrawable;
@@ -154,7 +155,7 @@ public final class JeiBookmarks {
                 if (Modifier.isStatic(f.getModifiers()) || !Collection.class.isAssignableFrom(f.getType())) continue;
                 f.setAccessible(true);
                 if (f.getName()
-                    .toLowerCase()
+                    .toLowerCase(Locale.ROOT)
                     .contains("bookmark")) return f;
                 if (first == null) first = f;
             }
