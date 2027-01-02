@@ -438,6 +438,7 @@ final class EmiRecipeButtons implements EmiCompat.RecipeScreenHooks {
             RecipeHearts.Controller heart = RecipeHearts.create(view);
             boolean hasHeart = heart != null && heart.shown();
             if (heart != null && !hasHeart) logNoHeart(recipe, "usable() is false: " + heart.unusableReason());
+            if (hasHeart) view.injectHints(heart);
             Widget emiDefault = defaultButtonOf(holder);
             boolean wrapped = hasHeart && wrapButtons(holder, heart);
             boolean ownTree = hasHeart && emiDefault == null && !hasTreeButton(holder);

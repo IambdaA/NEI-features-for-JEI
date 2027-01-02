@@ -62,6 +62,8 @@ public final class UtilityPotionScreen extends Screen {
     private boolean durationFocused;
     private int typeIdx;
     private int scroll;
+    private boolean draggingBar;
+    private double dragGrab;
     private List<Entry> entries = List.of();
 
     private record Entry(ResourceLocation id, String name, MobEffect effect) {}
@@ -334,11 +336,12 @@ public final class UtilityPotionScreen extends Screen {
         }
         int sbx = lx + LIST_W - BAR_W - 1;
         g.fill(sbx, ly + 1, sbx + BAR_W, ly + LIST_H - 1, 0xFF101010);
-        int trackH = LIST_H - 2;
-        int thumbH = maxS <= 0 ? trackH : Math.max(8, trackH * trackH / (trackH + maxS));
-        int thumbY = ly + 1 + (maxS <= 0 ? 0 : (trackH - thumbH) * scroll / maxS);
-        g.fill(sbx, thumbY, sbx + BAR_W, thumbY + thumbH, 0xFF808080);
-        g.fill(sbx, thumbY, sbx + BAR_W - 1, thumbY + thumbH - 1, 0xFFC0C0C0);
+        if (draggingBar && !Keys.mouseDown(Keys.MOUSE_LEFT)) draggingBar = false;
+        int thumbH = thumbH(maxS);
+        int thumbY = thumbY(oy, maxS);
+        boolean hotBar = draggingBar || (maxS > 0 && mouseX >= sbx && mouseX < sbx + BAR_W && mouseY >= ly + 1 && mouseY < ly + LIST_H - 1);
+        g.fill(sbx, thumbY, sbx + BAR_W, thumbY + thumbH, hotBar ? 0xFFA0A0A0 : 0xFF808080);
+        g.fill(sbx, thumbY, sbx + BAR_W - 1, thumbY + thumbH - 1, hotBar ? 0xFFE0E0E0 : 0xFFC0C0C0);
 
         for (int r = 0; r < 3; r++) {
             for (int c = 0; c < 9; c++) {
@@ -455,6 +458,18 @@ public final class UtilityPotionScreen extends Screen {
         int lx = ox + LIST_X + 1;
         int ly = oy + LIST_Y + 1;
         int rowW = LIST_W - BAR_W - 2;
+        int sbx = ox + LIST_X + LIST_W - BAR_W - 1;
+        if (event.getButton() == 0 && mx >= sbx && mx < sbx + BAR_W && my >= ly && my < ly + LIST_H - 2) {
+            int maxS = s.maxScroll();
+            if (maxS > 0) {
+                int ty = s.thumbY(oy, maxS);
+                int th = s.thumbH(maxS);
+                s.dragGrab = my >= ty && my < ty + th ? my - ty : th / 2.0;
+                s.draggingBar = true;
+                s.dragTo(my);
+            }
+            return;
+        }
         if (mx >= lx && mx < lx + rowW && my >= ly && my < ly + LIST_H - 2) {
             int idx = (int) ((my - ly + s.scroll) / ROW_H);
             if (idx >= 0 && idx < s.entries.size()) {
@@ -529,6 +544,41 @@ public final class UtilityPotionScreen extends Screen {
             }
         }
         selectFirstActive();
+    }
+
+    private int thumbH(int maxS) {
+        int trackH = LIST_H - 2;
+        return maxS <= 0 ? trackH : Math.max(8, trackH * trackH / (trackH + maxS));
+    }
+
+    private int thumbY(int oy, int maxS) {
+        int trackH = LIST_H - 2;
+        int th = thumbH(maxS);
+        return oy + LIST_Y + 1 + (maxS <= 0 ? 0 : (trackH - th) * scroll / maxS);
+    }
+
+    private void dragTo(double my) {
+        int maxS = maxScroll();
+        int span = (LIST_H - 2) - thumbH(maxS);
+        if (maxS <= 0 || span <= 0) {
+            scroll = 0;
+            return;
+        }
+        double frac = Math.max(0.0, Math.min(1.0, (my - dragGrab - (py() + LIST_Y + 1)) / span));
+        scroll = Math.max(0, Math.min(maxS, (int) Math.round(frac * maxS)));
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    static void onMouseDragged(ScreenEvent.MouseDragged.Pre event) {
+        if (!(event.getScreen() instanceof UtilityPotionScreen s) || !s.draggingBar) return;
+        event.setCanceled(true);
+        s.dragTo(event.getMouseY());
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    static void onMouseReleased(ScreenEvent.MouseButtonReleased.Pre event) {
+        if (!(event.getScreen() instanceof UtilityPotionScreen s)) return;
+        s.draggingBar = false;
     }
 
     @SubscribeEvent(priority = EventPriority.HIGH)
