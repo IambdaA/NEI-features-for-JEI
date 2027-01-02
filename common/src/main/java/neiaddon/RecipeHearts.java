@@ -187,6 +187,19 @@ public final class RecipeHearts {
             hintsInjected = view instanceof JeiRecipeView jei && injectHints(jei.layout());
         }
 
+        /** Hotkey hint lines for a non-item (fluid/chemical) result id, for callers injecting into a viewer's own tooltip. */
+        public List<String> fluidHintLines(String resultId) {
+            if (!usable() || resultId == null || !FluidStacks.isNonItemId(resultId) || !resultIds.contains(resultId)) {
+                return List.of();
+            }
+            return resultHint(this, resultId);
+        }
+
+        /** Marks that the viewer's own fluid result tooltips include the hotkey hint, so {@link #onRenderHint} stands down. */
+        public void markHintsInjected() {
+            hintsInjected = true;
+        }
+
         /**
          * JEI has no event for the tooltip of a fluid, only the callbacks a recipe's own slots were built with. Add one to
          * each result slot so the hotkey hint is a line of that tooltip. This reaches into JEI's slot class; when that
