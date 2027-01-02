@@ -9,13 +9,21 @@ import dev.emi.emi.api.widget.WidgetHolder;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent;
+import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.Rect2i;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import neiaddon.FluidStacks;
 import neiaddon.NeiAddon;
+import neiaddon.RecipeHearts;
 import neiaddon.RecipeLookup;
 import neiaddon.RecipeShape;
 import neiaddon.RecipeView;
+import org.joml.Matrix4f;
 
 /**
  * One recipe on EMI's recipe screen as the addon's {@link RecipeView} (see {@link EmiRecipeButtons}). The recipe's
@@ -188,6 +196,82 @@ final class EmiRecipeView implements RecipeView {
             outputField = null;
             catalystField = null;
             NeiAddon.LOGGER.warn("Could not read the output and catalyst flags of EMI's recipe slots; a slot with a recipe counts as an output", e);
+        }
+    }
+
+    /**
+     * Appends the hotkey hint directly to each fluid/non-item output {@link SlotWidget} so EMI draws it inside the slot's
+     * own tooltip instead of {@link RecipeHearts#onRenderHint} drawing a detached box beside the cursor (#105).
+     */
+    boolean injectHints(RecipeHearts.Controller heart) {
+        if (heart == null || !heart.shown()) return false;
+        try {
+            findFlags();
+            Object widgets = holder.getClass()
+                .getField("widgets")
+                .get(holder);
+            boolean any = false;
+            for (Object widget : (List<?>) widgets) {
+                if (!(widget instanceof SlotWidget slot)) continue;
+                boolean output;
+                if (outputField == null || catalystField == null) {
+                    output = slot.getRecipe() != null && isOutput(slot.getStack());
+                } else {
+                    boolean catalyst = catalystField.getBoolean(slot);
+                    output = outputField.getBoolean(slot) || !catalyst && slot.getRecipe() != null && isOutput(slot.getStack());
+                }
+                if (!output) continue;
+                List<RecipeShape.Alt> alts = altsOf(slot.getStack());
+                if (alts.isEmpty() || !FluidStacks.isNonItemId(alts.get(0).id())) continue;
+                slot.appendTooltip(() -> {
+                    List<RecipeShape.Alt> cur = altsOf(slot.getStack());
+                    if (cur.isEmpty()) return HintTooltip.EMPTY;
+                    return HintTooltip.of(heart.fluidHintLines(cur.get(0).id()));
+                });
+                any = true;
+            }
+            if (any) heart.markHintsInjected();
+            return any;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return false;
+        }
+    }
+
+    /** Multi-line dynamic tooltip component for EMI's fluid output slots (0 height when no hint lines are shown). */
+    private static final class HintTooltip implements ClientTooltipComponent {
+
+        static final HintTooltip EMPTY = new HintTooltip(List.of());
+
+        private final List<FormattedCharSequence> lines;
+
+        private HintTooltip(List<FormattedCharSequence> lines) {
+            this.lines = lines;
+        }
+
+        static HintTooltip of(List<String> raw) {
+            if (raw.isEmpty()) return EMPTY;
+            List<FormattedCharSequence> out = new ArrayList<>(raw.size());
+            for (String s : raw) out.add(Component.literal(s).getVisualOrderText());
+            return new HintTooltip(out);
+        }
+
+        @Override
+        public int getHeight() {
+            return lines.size() * 10;
+        }
+
+        @Override
+        public int getWidth(Font font) {
+            int w = 0;
+            for (FormattedCharSequence line : lines) w = Math.max(w, font.width(line));
+            return w;
+        }
+
+        @Override
+        public void renderText(Font font, int x, int y, Matrix4f matrix, MultiBufferSource.BufferSource buffer) {
+            for (int i = 0; i < lines.size(); i++) {
+                font.drawInBatch(lines.get(i), (float) x, (float) (y + i * 10), -1, true, matrix, buffer, Font.DisplayMode.NORMAL, 0, 15728880);
+            }
         }
     }
 

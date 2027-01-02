@@ -363,6 +363,7 @@
   "neiaddon.bookmarks.remove_group": "Remove Group",
   "neiaddon.bookmarks.toggle_collapse": "Toggle Collapse/Expand",
   "neiaddon.bookmarks.give_missing": "Give Missing Ingredients",
+  "neiaddon.bookmarks.give_group": "Give Group Items",
   "neiaddon.bookmarks.remove_exclude_group": "Remove/Exclude Group",
   "neiaddon.bookmarks.move_position": "Move Position",
   "neiaddon.bookmarks.crafting_chain": "Crafting Chain",

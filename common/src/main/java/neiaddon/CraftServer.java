@@ -810,8 +810,10 @@ public final class CraftServer {
                     long took = TerminalCraftServer.rs2InsertCarried(menu, made);
                     made.shrink((int) Math.max(0, Math.min(made.getCount(), took)));
                     if (!made.isEmpty()) insert(made, false);
-                    if (!made.isEmpty()) dropStack(player, made.copy());
+                    boolean dropped = !made.isEmpty();
+                    if (dropped) dropStack(player, made.copy());
                     crafted++;
+                    if (dropped) return answer(Reason.INVENTORY_FULL, null);
                 }
                 return answer(Reason.DONE, null);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
@@ -852,6 +854,9 @@ public final class CraftServer {
                             left.shrink((int) Math.max(0, Math.min(left.getCount(), took)));
                             if (!left.isEmpty()) insert(left, false);
                             slot.set(left);
+                        }
+                        for (Slot slot : gridSlots) {
+                            if (slot.hasItem()) return answer(Reason.INVENTORY_FULL, null);
                         }
                         for (int i = 0; i < gridSlots.size() && i < target.length; i++) {
                             Ingredient ing = target[i];

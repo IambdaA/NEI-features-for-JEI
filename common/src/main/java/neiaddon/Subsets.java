@@ -14,6 +14,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -392,7 +393,7 @@ public final class Subsets {
             finish(k);
             if (k.count() > 0) kids.add(k);
         }
-        kids.sort(Comparator.comparing((Tag k) -> k.name.toLowerCase()));
+        kids.sort(Comparator.comparing((Tag k) -> k.name.toLowerCase(Locale.ROOT)));
         t.kids = kids;
     }
 
@@ -584,6 +585,30 @@ public final class Subsets {
         int rowWidth() {
             return w - (bar() ? SCROLL_BAR : 0);
         }
+
+        int thumbHeight() {
+            return Math.max(8, h * rows / Math.max(1, tag.count()));
+        }
+
+        int thumbY() {
+            int max = Math.max(1, tag.count() - rows);
+            return y + (h - thumbHeight()) * scroll / max;
+        }
+
+        boolean overBar(double mx, double my) {
+            return bar() && mx >= x + rowWidth() && mx < x + w && my >= y && my < y + h;
+        }
+
+        void dragTo(double my, double grab) {
+            int max = Math.max(0, tag.count() - rows);
+            int span = h - thumbHeight();
+            if (max <= 0 || span <= 0) {
+                scroll = 0;
+                return;
+            }
+            double frac = Math.max(0.0, Math.min(1.0, (my - grab - y) / span));
+            scroll = Math.max(0, Math.min(max, (int) Math.round(frac * max)));
+        }
     }
 
     private static final List<Col> cols = new ArrayList<>();
@@ -597,6 +622,8 @@ public final class Subsets {
     private static int idle, lastMx, lastMy;
     private static Col hoverCol;
     private static int hoverIdx = -1;
+    private static Col dragCol;
+    private static double dragGrab;
 
     private Subsets() {}
 
@@ -639,6 +666,7 @@ public final class Subsets {
         cols.clear();
         hoverCol = null;
         hoverIdx = -1;
+        dragCol = null;
         owner = null;
         idle = 0;
         lastTag = null;
@@ -748,7 +776,8 @@ public final class Subsets {
         Screen current = McCompat.screen();
         checkScreen(current);
         if (open()) {
-            boolean near = colAt(lastMx, lastMy) != null || ConfigButton.overSubsets(owner, lastMx, lastMy);
+            if (dragCol != null && !Keys.mouseDown(Keys.MOUSE_LEFT)) dragCol = null;
+            boolean near = dragCol != null || colAt(lastMx, lastMy) != null || ConfigButton.overSubsets(owner, lastMx, lastMy);
             idle = near ? 0 : idle + 1;
             if (idle >= CLOSE_TICKS) close();
         }
@@ -793,11 +822,40 @@ public final class Subsets {
             return;
         }
         event.setCanceled(true);
-        int index = rowAt(c, mx, my);
         int button = event.getButton();
+        if (button == 0 && c.overBar(mx, my)) {
+            int ty = c.thumbY();
+            int th = c.thumbHeight();
+            dragCol = c;
+            dragGrab = my >= ty && my < ty + th ? my - ty : th / 2.0;
+            c.dragTo(my, dragGrab);
+            idle = 0;
+            return;
+        }
+        int index = rowAt(c, mx, my);
         if (index < 0 || button > 1) return;
         if (index < c.tag.kids.size()) tagClick(c.tag.kids.get(index), button);
         else entryClick(c.tag.entries.get(index - c.tag.kids.size()), button);
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    static void onMouseDragged(ScreenEvent.MouseDragged.Pre event) {
+        if (!open() || dragCol == null || event.getScreen() != owner) return;
+        if (!cols.contains(dragCol)) {
+            dragCol = null;
+            return;
+        }
+        dragCol.dragTo(event.getMouseY(), dragGrab);
+        idle = 0;
+        event.setCanceled(true);
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    static void onMouseReleased(ScreenEvent.MouseButtonReleased.Pre event) {
+        if (dragCol != null && event.getButton() == 0) {
+            dragCol = null;
+            event.setCanceled(true);
+        }
     }
 
     private static void setFilter(String text) {
@@ -898,7 +956,7 @@ public final class Subsets {
         hoverCol = colAt(lastMx, lastMy);
         hoverIdx = hoverCol == null ? -1 : rowAt(hoverCol, lastMx, lastMy);
         // hovering a tag opens its column beside it; hovering an entry keeps what is open
-        if (hoverCol != null && hoverIdx >= 0 && hoverIdx < hoverCol.tag.kids.size()) {
+        if (dragCol == null && hoverCol != null && hoverIdx >= 0 && hoverIdx < hoverCol.tag.kids.size()) {
             Tag t = hoverCol.tag.kids.get(hoverIdx);
             int k = cols.indexOf(hoverCol);
             if (cols.size() <= k + 1 || cols.get(k + 1).tag != t) {
@@ -954,10 +1012,10 @@ public final class Subsets {
         if (c.bar()) {
             int bx = c.x + rw;
             g.fill(bx, c.y, bx + SCROLL_BAR, c.y + c.h, 0xFF101010);
-            int count = c.tag.count();
-            int thumb = Math.max(8, c.h * c.rows / count);
-            int at = c.y + (c.h - thumb) * c.scroll / Math.max(1, count - c.rows);
-            g.fill(bx + 1, at, bx + SCROLL_BAR - 1, at + thumb, 0xFFA0A0A0);
+            int thumb = c.thumbHeight();
+            int at = c.thumbY();
+            boolean hot = c == dragCol || c.overBar(lastMx, lastMy);
+            g.fill(bx + 1, at, bx + SCROLL_BAR - 1, at + thumb, hot ? 0xFFD0D0D0 : 0xFFA0A0A0);
         }
     }
 
