@@ -847,6 +847,41 @@ public final class BookmarkPanel {
         return true;
     }
 
+    /**
+     * #103: the give key over a plain (non-chain) bookmark group's strip or the page label: gives every bookmarked item
+     * in the group into the inventory at its bookmarked amount (or the Stack Controls amount for a bookmark without an
+     * explicit count).
+     */
+    private static boolean giveGroupItems(Bookmarks.Page page, int gid) {
+        Map<String, Object[]> give = new LinkedHashMap<>();
+        for (Bookmarks.Entry e : page.entries) {
+            if (e.groupId != gid || e.isBee() || e.key == null || e.type == ChainItem.Type.INGREDIENT) continue;
+            ItemStack stack = stackOf(e);
+            if (stack.isEmpty() || (!FluidStacks.isFluid(stack) && FluidStacks.isMilli(stack))) continue;
+            String id = e.itemId();
+            if (id == null) continue;
+            long qty = e.amount > 0 ? e.amount : QuantityField.scrollMultiplier(stack);
+            Object[] slot = give.computeIfAbsent(id, k -> new Object[] { stack, 0L });
+            slot[1] = (Long) slot[1] + qty;
+        }
+        if (give.isEmpty()) return false;
+        int given = 0;
+        StringBuilder what = new StringBuilder();
+        int listed = 0;
+        for (Map.Entry<String, Object[]> e : give.entrySet()) {
+            if (listed++ < 60) {
+                what.append(", ").append(e.getKey()).append(" x").append(e.getValue()[1]);
+            }
+            if (JeiGive.give((ItemStack) e.getValue()[0], (Long) e.getValue()[1], true)) given++;
+        }
+        if (give.size() > 60) {
+            what.append(" (+").append(give.size() - 60).append(" more)");
+        }
+        NeiAddon.LOGGER.info("Gave items of bookmark group {}: {} of {} item kind(s){}", gid, given,
+            give.size(), what);
+        return given > 0;
+    }
+
     private static void draw(GuiGraphicsExtractor g, int mx, int my) {
         Font font = Minecraft.getInstance().font;
         lastMx = mx;
@@ -1336,7 +1371,10 @@ public final class BookmarkPanel {
                     .getString(), Lang.get("key.neiaddon.open_crafting_tree"));
                 HotkeyTips.craftKeys(k);
                 if (canGive()) k.put(CalcKeys.GIVE.getTranslatedKeyMessage()
-                    .getString(), Lang.get("neiaddon.bookmarks.give_missing"));
+                    .getString(), Lang.get(page.hasRecipes(gid) ? "neiaddon.bookmarks.give_missing" : "neiaddon.bookmarks.give_group"));
+            } else if (canGive()) {
+                k.put(CalcKeys.GIVE.getTranslatedKeyMessage()
+                    .getString(), Lang.get("neiaddon.bookmarks.give_group"));
             }
             HotkeyTips.pullKeys(k);
         }
@@ -2459,8 +2497,9 @@ public final class BookmarkPanel {
             if (ShareClient.send(payload)) event.setCanceled(true);
             return;
         }
-        if (gid >= 0 && McCompat.matches(CalcKeys.GIVE, key) && isChain(page, gid) && page.hasRecipes(gid) && canGive()) {
-            if (giveMissing(page, gid)) event.setCanceled(true);
+        if (gid >= 0 && McCompat.matches(CalcKeys.GIVE, key) && canGive()) {
+            boolean gave = isChain(page, gid) && page.hasRecipes(gid) ? giveMissing(page, gid) : giveGroupItems(page, gid);
+            if (gave) event.setCanceled(true);
             return;
         }
         if (McCompat.matches(CalcKeys.PULL, key)) {
